@@ -25,6 +25,12 @@ import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 process.chdir(root); // Prisma resolves .env relative to cwd
+// A `prisma generate` run from a git worktree can leave the shared client pointing at that
+// worktree's (missing) .env - 2026-11-27..30 backups failed that way. Read our own .env instead.
+if (!process.env.DATABASE_URL && existsSync('.env')) {
+  const m = readFileSync('.env', 'utf8').match(/^DATABASE_URL=(.*)$/m);
+  if (m) process.env.DATABASE_URL = m[1].trim().replace(/^["']|["']$/g, '');
+}
 
 const SECRET_COL = /(enc|secret|hash|token|password|session|clientid)$/i; // clientid: monoClientId
 const SECRET_SETTING = /hash|secret|token|session|^pin|enc$/i;
