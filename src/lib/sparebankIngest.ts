@@ -2,7 +2,7 @@ import { prisma } from '@/lib/prisma';
 import { roundMoney } from '@/lib/validate';
 import { guessCategoryId } from '@/lib/categoryGuess';
 import { SbTransaction, SbAccountId } from '@/lib/enableBanking';
-import { normalizeAccount, pickBillHistoryCategory, betaltDate } from '@/lib/billHistory';
+import { normalizeAccount, pickBillHistoryCategory, betaltDate, placeholderRefresh } from '@/lib/billHistory';
 import { getCachedExchangeRate, ISO_4217 } from '@/lib/monobank';
 import { merchantKey as toMerchantKey } from '@/lib/merchantKey';
 import { numericForCurrency } from '@/lib/currencies';
@@ -357,6 +357,54 @@ export function sbDescription(item: SbTransaction, txType: 'expense' | 'income')
   // punctuation string is never a description, so counterparty wins then.
   const remittanceIsReference = remittance !== '' && !/[a-z]/i.test(remittance);
   return { counterparty, details: (remittanceIsReference ? '' : remittance) || counterparty || remittance || '' };
+}
+
+type RowText = { details: string; merchantText: string | null };
+
+// Text-only upgrade of stored placeholder rows (see placeholderRefresh); never category, amount,
+// date or flags, so 'manual' rows qualify too. Needs the WHOLE fetch: items sharing a signature
+// can swap order between fetches, so only a signature seen exactly once pairs safely with slot #1.
+export async function refreshPlaceholderTexts(
+  userId: number,
+  accountId: number,
+  items: SbTransaction[],
+  opts: { dryRun?: boolean; onChange?: (id: number, before: RowText, after: { details: string; merchantText?: string }) => void } = {},
+): Promise<number[]> {
+  const bySlot = new Map<string, SbTransaction | null>(); // null = signature seen more than once
+  for (const item of items) {
+    if (item.status && item.status !== 'BOOK') continue;
+    const rawAmount = Number(item.transaction_amount?.amount);
+    const dateStr = item.booking_date || item.value_date || item.transaction_date;
+    if (!Number.isFinite(rawAmount) || !dateStr) continue;
+    const slot = `${buildSbContentKeyBase(accountId, dateStr, item.credit_debit_indicator, roundMoney(Math.abs(rawAmount)))}#1`;
+    bySlot.set(slot, bySlot.has(slot) ? null : item);
+  }
+  const rows = await prisma.transaction.findMany({
+    where: { userId, source: 'sparebank', sbTransactionId: { in: [...bySlot.keys()] } },
+    select: { id: true, sbTransactionId: true, details: true, merchantText: true },
+    orderBy: { id: 'asc' },
+  });
+  const updated: number[] = [];
+  for (const row of rows) {
+    const item = bySlot.get(row.sbTransactionId!);
+    if (!item) continue;
+    const txType = item.credit_debit_indicator === 'CRDT' ? 'income' : 'expense';
+    const { counterparty, details } = sbDescription(item, txType);
+    const text = looksLikeUnresolvedInternalTransfer(details) ? null : placeholderRefresh(row.details, row.merchantText, details);
+    if (!text) continue;
+    opts.onChange?.(row.id, row, text);
+    if (!opts.dryRun) {
+      const account = normalizeAccount(txType === 'expense' ? item.creditor_account : item.debtor_account);
+      // Matching on the old text keeps a hand edit made since the read.
+      const { count } = await prisma.transaction.updateMany({
+        where: { id: row.id, details: row.details, merchantText: row.merchantText },
+        data: { ...text, ...(counterparty ? { sbCounterparty: counterparty } : {}), ...(account ? { sbCounterpartyAccount: account } : {}) },
+      });
+      if (count !== 1) continue;
+    }
+    updated.push(row.id);
+  }
+  return updated;
 }
 
 export type IngestResult ='created' | 'reconciled' | 'skipped_pending' | 'skipped_duplicate' | 'skipped_malformed';

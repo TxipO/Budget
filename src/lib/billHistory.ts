@@ -12,6 +12,19 @@ const DAY_MS = 86_400_000;
 // Norwegian payment-instruction phrases that name a KIND of payment, not a payee.
 const PAYMENT_INSTRUCTION = /mobilgiro|avtalegiro|efaktura|m\/kid|forfall i dag/i;
 
+// A booked item first delivered under the payment type alone; a later fetch carries the real payee.
+// Whole text only: "Overførsel mellom egne konti..." must keep its text (transfer logic reads it).
+const PLACEHOLDER_TEXT = /^(overførsel|straksoverføring|lønn|mobilgiro( m\/kid)?(,? forfall i dag)?|avtalegiro|efaktura)$/i;
+
+// What to write over a stored placeholder, or null. A hand-edited row (details differs from
+// merchantText) is left alone; a letterless `next` is a bare reference number, not a payee.
+export function placeholderRefresh(details: string, merchantText: string | null, next: string): { details: string; merchantText?: string } | null {
+  if (!PLACEHOLDER_TEXT.test(details) || (merchantText !== null && merchantText !== details)) return null;
+  if (!/\p{L}/u.test(next) || PLACEHOLDER_TEXT.test(next)) return null;
+  // A payment instruction stays as merchantText: the bill-history tier finds earlier nameless bills by it.
+  return PAYMENT_INSTRUCTION.test(details) ? { details: next } : { details: next, merchantText: next };
+}
+
 export interface BillPrior { categoryId: number; amount: number; date: Date; account: string | null }
 
 // IBAN, else BBAN (other.identification); uppercase, no spaces.

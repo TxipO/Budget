@@ -23,7 +23,7 @@
 // lookup, no learning, no sweep. Specific keys that merely START with a phrase
 // ("nettgiro til: sogndal kommune") name a payee and stay valid.
 const GENERIC_KEY =
-  /^(nettgiro( (til|fra):?)?|avtalegiro|efaktura|mobilgiro( m\/kid)?(,? forfall i dag)?|overførsel mellom egne konti( i mobilbank)?(,? forfall i dag)?|(til|fra|від|переказ|поповнення):?)$/;
+  /^(nettgiro( (til|fra):?)?|overførsel|straksoverføring|avtalegiro|efaktura|mobilgiro( m\/kid)?(,? forfall i dag)?|overførsel mellom egne konti( i mobilbank)?(,? forfall i dag)?|(til|fra|від|переказ|поповнення):?)$/;
 
 function normalizeOnce(raw: string): string {
   let s = raw.trim().toLowerCase().replace(/\s+/g, ' ');

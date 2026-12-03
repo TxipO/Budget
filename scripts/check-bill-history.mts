@@ -1,6 +1,6 @@
 // Pure-logic check for lib/billHistory.ts. Run: node scripts/check-bill-history.mts
 import assert from 'node:assert';
-import { betaltDate, isGenericBankText, normalizeAccount, pickBillHistoryCategory, type BillPrior } from '../src/lib/billHistory.ts';
+import { betaltDate, isGenericBankText, normalizeAccount, pickBillHistoryCategory, placeholderRefresh, type BillPrior } from '../src/lib/billHistory.ts';
 
 const TXT = 'Mobilgiro m/KID, forfall i dag';
 const now = new Date('2026-11-12T00:00:00Z');
@@ -50,4 +50,17 @@ assert.strictEqual(pick(166.38, null), null);                                   
 assert.strictEqual(pick(8890, null, priors, 'Landlord AS'), null);                           // has a name -> not our job
 assert.strictEqual(pick(8890, null, [{ ...priors[0], date: d('2026-05-01') }]), null);       // amount evidence older than 120 days
 assert.deepStrictEqual(pick(8890, 'ACC-X', [{ ...priors[0], date: d('2025-12-01'), account: 'ACC-X' }]), { categoryId: 10, source: 'history-account' }); // account has no age cap
+// late payee text over a stored placeholder
+assert.deepStrictEqual(placeholderRefresh('Overførsel', 'Overførsel', 'SYGNIR AS'), { details: 'SYGNIR AS', merchantText: 'SYGNIR AS' });
+assert.deepStrictEqual(placeholderRefresh('Straksoverføring', null, 'Løpper'), { details: 'Løpper', merchantText: 'Løpper' });
+assert.deepStrictEqual(placeholderRefresh('Lønn', 'Lønn', 'MUSEA I SOGN OG FJORDANE STI'), { details: 'MUSEA I SOGN OG FJORDANE STI', merchantText: 'MUSEA I SOGN OG FJORDANE STI' });
+for (const old of [TXT, 'Mobilgiro', 'Avtalegiro', 'eFaktura']) {
+  assert.deepStrictEqual(placeholderRefresh(old, old, 'Ishavskraft'), { details: 'Ishavskraft' }, 'payment instruction keeps merchantText');
+}
+assert.strictEqual(placeholderRefresh('Overførsel mellom egne konti i Mobilbank, forfall i dag', null, 'SYGNIR AS'), null, 'own-transfer placeholder is never refreshed');
+assert.strictEqual(placeholderRefresh('Kiwi 123 Bergen', 'Kiwi 123 Bergen', 'SYGNIR AS'), null, 'not a placeholder');
+assert.strictEqual(placeholderRefresh('Overførsel til Ola', null, 'SYGNIR AS'), null, 'whole text only');
+assert.strictEqual(placeholderRefresh('Lønn', TXT, 'SYGNIR AS'), null, 'hand-edited details');
+assert.strictEqual(placeholderRefresh('my note', 'Lønn', 'SYGNIR AS'), null, 'hand-edited comment');
+for (const next of ['', 'Straksoverføring', TXT, '603385703200861']) assert.strictEqual(placeholderRefresh('Overførsel', 'Overførsel', next), null, `not an upgrade: ${next}`);
 console.log('ok');

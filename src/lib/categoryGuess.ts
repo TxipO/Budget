@@ -126,7 +126,7 @@ function fitsDirection(categoryType: string, txType: 'expense' | 'income'): bool
 // payment-type/P2P prefixes plus place/nationality words that begin many
 // unrelated merchant names.
 const NOT_A_BRAND = new Set([
-  'til:', 'fra:', 'від:', 'til', 'fra', 'nettgiro', 'mobilgiro', 'overførsel', 'поповнення', 'переказ',
+  'til:', 'fra:', 'від:', 'til', 'fra', 'nettgiro', 'mobilgiro', 'overførsel', 'straksoverføring', 'поповнення', 'переказ',
   'norsk', 'balestrand', 'sogndal', 'sogn', 'oslo', 'kid',
 ]);
 async function guessCategoryByBrand(userId: number, merchantKey: string, txType: 'expense' | 'income'): Promise<{ categoryId: number; isTransfer: boolean } | null> {
