@@ -226,6 +226,24 @@ async function main() {
     for (const t of signMismatches) console.log(`      #${t.id} ${t.date.toISOString().slice(0, 10)} ${t.amount} withdrawal=${t.savingsWithdrawal} "${t.details}"`);
   } else pass(`all ${savingsRows.length} savings rows render a sign matching the total they sum into`);
 
+  // ── Step 4f2: bank direction agrees with the category type ──────────────
+  step('4f2', 'Bank direction vs category type');
+  // FOUND LIVE 2026-11-25: money a power company paid TO a household member
+  // followed a merchant rule taught on its bills and was counted as spent.
+  // Hand-set rows are left alone; filtered in JS because SQL's != drops NULLs.
+  // Mono stores no bank direction, but savingsWithdrawal=true marks incoming.
+  const wrongDirection = txs.filter(t => {
+    if (t.isTransfer || t.categorySource === 'manual') return false;
+    if (t.source === 'mono') return t.savingsWithdrawal && t.category.type === 'expense';
+    if (t.source !== 'sparebank') return false;
+    return (t.sbTransactionId?.includes('|CRDT|') && t.category.type === 'expense')
+      || (t.sbTransactionId?.includes('|DBIT|') && t.category.type === 'income');
+  });
+  if (wrongDirection.length) {
+    fail(`${wrongDirection.length} bank row(s) filed against their direction (money received counted as spent, or the reverse):`);
+    for (const t of wrongDirection) console.log(`      #${t.id} ${t.date.toISOString().slice(0, 10)} ${t.source} ${t.amount} ${t.category.type} "${t.category.name}" [${t.categorySource}] "${t.details}"`);
+  } else pass('no bank row sits in a category of the opposite direction');
+
   // ── Step 4g: SparebankAccount pool-category mapping integrity ───────────
   step('4g', 'SparebankAccount savings-pool mapping');
   // Ф2 (2026-08-29): SparebankAccount.categoryId asserts "this real account

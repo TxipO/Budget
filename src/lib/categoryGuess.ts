@@ -90,6 +90,14 @@ export async function guessCategoryByLLM(merchantText: string, categoryNames: st
 // nothing but the eventual "everything piles into Незрозуміло" symptom.
 export type CategorySource = 'rule' | 'brand' | 'mcc' | 'keyword' | 'llm' | 'self-named' | 'fallback' | 'history-account' | 'history-amount';
 
+// A rule is learned from one direction, but the same merchant can also send money
+// back (a power company refunding): following it would count money received as
+// spent. 'savings' and 'transfer' categories fit both directions.
+// shortcut: one rule per (user, merchant), so a merchant can only be taught one direction; add direction to MonoCategoryRule's unique key when both need teaching.
+function fitsDirection(categoryType: string, txType: 'expense' | 'income'): boolean {
+  return categoryType !== (txType === 'income' ? 'expense' : 'income');
+}
+
 // Ф1b (classification overhaul, 2026-09-15) — reuses the user's OWN learned
 // rules under a derived "brand" key (just the first word of the normalized
 // merchantKey) when the exact key has no rule. Catches "same chain,
@@ -121,7 +129,7 @@ const NOT_A_BRAND = new Set([
   'til:', 'fra:', 'від:', 'til', 'fra', 'nettgiro', 'mobilgiro', 'overførsel', 'поповнення', 'переказ',
   'norsk', 'balestrand', 'sogndal', 'sogn', 'oslo', 'kid',
 ]);
-async function guessCategoryByBrand(userId: number, merchantKey: string): Promise<{ categoryId: number; isTransfer: boolean } | null> {
+async function guessCategoryByBrand(userId: number, merchantKey: string, txType: 'expense' | 'income'): Promise<{ categoryId: number; isTransfer: boolean } | null> {
   const brand = merchantKey.split(' ')[0];
   // Length guard — a short first "word" ("nr", "kr", a lone digit) is far
   // more likely to coincidentally prefix-match something unrelated than to
@@ -136,7 +144,7 @@ async function guessCategoryByBrand(userId: number, merchantKey: string): Promis
   // (e.g. brand "joker" prefix-matching a hypothetical "jokerapp ...") —
   // the real check is that the candidate's OWN first word equals brand
   // exactly, same word-boundary rule "joker balestrand" was built to need.
-  const matches = candidates.filter(c => c.category.isActive && c.merchantKey.split(' ')[0] === brand);
+  const matches = candidates.filter(c => c.category.isActive && fitsDirection(c.category.type, txType) && c.merchantKey.split(' ')[0] === brand);
   const categoryIds = new Set(matches.map(m => m.categoryId));
   // >=2 rows are necessarily >=2 DISTINCT keys (userId+merchantKey is unique).
   return matches.length >= 2 && categoryIds.size === 1 ? { categoryId: matches[0].categoryId, isTransfer: matches[0].category.type === 'transfer' } : null;
@@ -176,14 +184,14 @@ export async function guessCategoryId(householdId: number, userId: number, txTyp
     where: { userId_merchantKey: { userId, merchantKey } },
     select: { categoryId: true, category: { select: { isActive: true, type: true } } },
   }) : null;
-  if (rule?.category.isActive) return { categoryId: rule.categoryId, source: 'rule', isTransfer: rule.category.type === 'transfer' };
+  if (rule?.category.isActive && fitsDirection(rule.category.type, txType)) return { categoryId: rule.categoryId, source: 'rule', isTransfer: rule.category.type === 'transfer' };
 
   // 1b. Brand-key guess — see guessCategoryByBrand's own comment. Still part
   // of the "rule" family (reuses only this user's own taught corrections,
   // nothing generic), so it stays right after the exact rule and before
   // MCC/keyword/LLM — a derived signal from the user's own history beats a
   // generic ISO code or global keyword list.
-  const brandGuess = hasMerchant ? await guessCategoryByBrand(userId, merchantKey) : null;
+  const brandGuess = hasMerchant ? await guessCategoryByBrand(userId, merchantKey, txType) : null;
   if (brandGuess !== null) return { categoryId: brandGuess.categoryId, source: 'brand', isTransfer: brandGuess.isTransfer };
 
   // 1c. Caller-supplied history guess (SpareBank nameless bill payments, see
