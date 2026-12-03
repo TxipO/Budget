@@ -1,6 +1,6 @@
 import { prisma } from '@/lib/prisma';
-import { getTransactions, EnableBankingError } from '@/lib/enableBanking';
-import { ingestTransaction } from '@/lib/sparebankIngest';
+import { getTransactions, EnableBankingError, type SbTransaction } from '@/lib/enableBanking';
+import { ingestTransaction, refreshPlaceholderTexts } from '@/lib/sparebankIngest';
 
 // The actual sync algorithm, shared by two callers with very different
 // trust/PSU shapes: api/sparebank/sync (a real button click, has req.headers
@@ -89,11 +89,13 @@ export async function syncSparebankAccount(
   // buildSbContentKeyBase's own comment in sparebankIngest.ts for why the
   // ordinal-suffix dedup needs one shared counter for the whole fetch.
   const occurrenceCounts = new Map<string, number>();
+  const fetched: SbTransaction[] = [];
 
   for (let pageNum = 0; pageNum < MAX_PAGES; pageNum++) {
     const page = await getTransactions(account.accountUid, psu, { dateFrom, continuationKey, transactionStatus: 'BOOK' });
     for (const item of page.transactions ?? []) {
       checked++;
+      fetched.push(item);
       // One bad item must never abort the whole batch — a currency
       // conversion throw, or any other single-item failure, mustn't hide
       // every OTHER transaction in the page behind it.
@@ -110,6 +112,17 @@ export async function syncSparebankAccount(
     }
     continuationKey = page.continuation_key;
     if (!continuationKey) break;
+  }
+
+  // Only on a complete fetch (see refreshPlaceholderTexts). Cosmetic: never fails the sync.
+  if (!continuationKey) {
+    try {
+      for (const id of await refreshPlaceholderTexts(account.userId, account.id, fetched)) {
+        if (!createdIds.includes(id) && !reconciledIds.includes(id)) reconciledIds.push(id);
+      }
+    } catch (e) {
+      console.error('[sparebankSync] placeholder text refresh failed', e);
+    }
   }
 
   const previousSyncedAt = account.lastSyncedAt;
