@@ -162,6 +162,8 @@ function buildCsp(nonce: string, pathname: string): string {
     "img-src 'self' data:",
     "font-src 'self' data:",
     "connect-src 'self'",
+    // Particles run in a same-origin Web Worker; 'strict-dynamic' in script-src would otherwise block it.
+    "worker-src 'self'",
     // Telegram Login Widget's own iframe (oauth.telegram.org) — without
     // this, frame-src falls back to default-src 'self' and silently blocks
     // the widget in production only (dev mode skips CSP entirely, so this
