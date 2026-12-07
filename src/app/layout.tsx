@@ -51,7 +51,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             (position:fixed, z-index:0) still paints behind <main> from plain
             DOM order (canvas mounts first), no explicit z-index needed for
             that ordering. */}
-        <main style={{ flex: 1, minHeight: '100vh', overflow: 'auto', padding: 'clamp(16px, 4vw, 32px)', position: 'relative' }}>
+        <main style={{ flex: 1, minHeight: '100vh', overflow: 'auto', willChange: 'scroll-position', padding: 'clamp(16px, 4vw, 32px)', position: 'relative' }}>
           {children}
         </main>
         <MobileNav />
