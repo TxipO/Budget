@@ -154,7 +154,7 @@ export default function OnboardingPage() {
         {step === 'users' && (
           <>
             <div>
-              <label style={{ fontSize: 12, color: '#64748B', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', display: 'block', marginBottom: 6 }}>Ваше ім'я</label>
+              <label style={{ fontSize: 12, color: 'var(--c-text-muted)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', display: 'block', marginBottom: 6 }}>Ваше ім'я</label>
               <input className="input-field" value={selfName} onChange={e => setSelfName(e.target.value)} placeholder="Як вас звати" autoFocus />
             </div>
             <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--c-text-sec)', cursor: 'pointer' }}>
@@ -163,12 +163,12 @@ export default function OnboardingPage() {
             </label>
             {addSecondUser && (
               <div>
-                <label style={{ fontSize: 12, color: '#64748B', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', display: 'block', marginBottom: 6 }}>Ім'я другої людини</label>
+                <label style={{ fontSize: 12, color: 'var(--c-text-muted)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', display: 'block', marginBottom: 6 }}>Ім'я другої людини</label>
                 <input className="input-field" value={secondUserName} onChange={e => setSecondUserName(e.target.value)} placeholder="Наприклад, ім'я партнера" />
               </div>
             )}
             <div>
-              <label style={{ fontSize: 12, color: '#64748B', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', display: 'block', marginBottom: 6 }}>Валюта бюджету</label>
+              <label style={{ fontSize: 12, color: 'var(--c-text-muted)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', display: 'block', marginBottom: 6 }}>Валюта бюджету</label>
               <select className="input-field" value={currency} onChange={e => setCurrency(e.target.value)}>
                 {CURRENCIES.map(c => <option key={c.code} value={c.code}>{c.name}</option>)}
               </select>
@@ -189,7 +189,7 @@ export default function OnboardingPage() {
                   <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--c-text-sec)', marginBottom: 6 }}>{TYPE_LABELS[type]}</div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                     {items.map(cat => (
-                      <div key={cat.idx} style={{ borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
+                      <div key={cat.idx} style={{ borderBottom: '1px solid var(--c-line)' }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 0' }}>
                           <button
                             type="button" title="Змінити іконку"

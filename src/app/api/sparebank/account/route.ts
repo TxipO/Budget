@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { badRequest, isPositiveInt } from '@/lib/validate';
+import { badRequest, isPositiveInt, parseAmount } from '@/lib/validate';
 import { requireHouseholdId } from '@/lib/household';
 
 // Renames an account's display label, toggles whether ITS OWN transactions
@@ -80,8 +80,10 @@ export async function PUT(req: NextRequest) {
     if (!/^\d{11}$/.test(digits)) return badRequest('Номер рахунку має містити 11 цифр');
     if (typeof label !== 'string' || !label.trim()) return badRequest('Невалідна назва');
     if (!isPositiveInt(Number(categoryId))) return badRequest('Невалідна категорія');
-    const opening = openingBalance === undefined || openingBalance === null || openingBalance === '' ? 0 : Number(openingBalance);
-    if (!Number.isFinite(opening) || opening < 0) return badRequest('Невалідний залишок');
+    // Spaces (incl.   thousands separators) are stripped before parsing.
+    const openingRaw = typeof openingBalance === 'string' ? openingBalance.replace(/[\s ]/g, '') : openingBalance;
+    const opening = openingRaw === undefined || openingRaw === null || openingRaw === '' ? 0 : parseAmount(openingRaw, true);
+    if (opening === null) return badRequest('Невалідний залишок');
 
     const user = await prisma.user.findUnique({ where: { id: Number(userId) }, select: { householdId: true } });
     if (!user || user.householdId !== householdId) return badRequest('Користувача не знайдено');
@@ -97,8 +99,9 @@ export async function PUT(req: NextRequest) {
       });
       // poolCorrection: counts toward the pot only, never toward budget totals.
       if (opening > 0) {
+        const now = new Date();
         await tx.transaction.create({
-          data: { amount: opening, date: new Date(), categoryId: Number(categoryId), userId: Number(userId), householdId, source: 'manual', details: 'Стартовий залишок', poolCorrection: true, savingsWithdrawal: false },
+          data: { amount: opening, date: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())), categoryId: Number(categoryId), userId: Number(userId), householdId, source: 'manual', details: 'Стартовий залишок', poolCorrection: true, savingsWithdrawal: false },
         });
       }
       return created;

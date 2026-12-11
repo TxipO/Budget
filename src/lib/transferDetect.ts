@@ -209,8 +209,13 @@ export async function findUnresolvedInternalTransferMatch(
   amount: number,
   date: Date,
   selfCategoryId: number,
+  selfAccountId: number,
+  selfIndicator: string,
   excludeId?: number,
 ): Promise<UnresolvedInternalMatch | null> {
+  // Storage keys are sb<acct>|<date>|<CRDT|DBIT>|<amount>#<n> (buildSbContentKeyBase): a real
+  // pair is the OPPOSITE direction on ANOTHER account. '~pair' rows are companion legs, never siblings.
+  const oppositeIndicator = selfIndicator === 'CRDT' ? 'DBIT' : 'CRDT';
   const windowStart = new Date(date.getTime() - SAME_BANK_TRANSFER_WINDOW_DAYS * DAY_MS);
   const windowEnd = new Date(date.getTime() + SAME_BANK_TRANSFER_WINDOW_DAYS * DAY_MS);
   const candidates = await prisma.transaction.findMany({
@@ -218,7 +223,12 @@ export async function findUnresolvedInternalTransferMatch(
       userId,
       source: 'sparebank',
       isTransfer: false,
-      AND: [NOT_MANUAL],
+      AND: [
+        NOT_MANUAL,
+        { sbTransactionId: { contains: `|${oppositeIndicator}|` } },
+        { NOT: { sbTransactionId: { startsWith: `sb${selfAccountId}|` } } },
+        { NOT: { sbTransactionId: { endsWith: '~pair' } } },
+      ],
       amount,
       date: { gte: windowStart, lte: windowEnd },
       details: { contains: 'Overførsel mellom egne konti', mode: 'insensitive' },

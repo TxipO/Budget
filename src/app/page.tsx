@@ -254,7 +254,7 @@ function PendingList({ rows, cats, onEdit }: { rows: PendingRow[]; cats: Pending
               </>
             );
             return (
-              <li key={`${p.userId}-${p.id}`} className={`d-pend-row${isExtra ? ' d-tx-row extra' : ''}`} style={vars({ '--k': i - PEND_PREVIEW })} inert={isExtra && !open}>
+              <li key={`${p.userId}-${p.id}`} className={`d-pend-row${p.credit ? ' ro' : ''}${isExtra ? ' d-tx-row extra' : ''}`} style={vars({ '--k': i - PEND_PREVIEW })} inert={isExtra && !open}>
                 {p.credit
                   ? <div className="d-tx-hit" style={{ cursor: 'default' }}>{inner}<Pencil size={15} className="d-tx-pen" aria-hidden="true" style={{ visibility: 'hidden' }} /></div>
                   : <button type="button" className="d-tx-hit" onClick={() => onEdit(p)} aria-label={`Обрати категорію: ${p.description || 'Без опису'}, ${formatMoney(p.amount)}, очікує підтвердження${cat ? `. Зараз: ${cat.name}` : ''}`}>
@@ -302,7 +302,7 @@ export default function Dashboard() {
   const [pendingCats, setPendingCats] = useState<PendingCat[]>([]);
   const [editingHold, setEditingHold] = useState<PendingHold | null>(null);
   // Pending holds are "now" money: they belong only to a period that ends now, not to a past month/year.
-  const atNow = period === 'all' || (year === now.getUTCFullYear() && (period === 'year' || month === now.getUTCMonth() + 1));
+  const atNow = period === 'all' || !!planMonths(period, year, month)?.some(w => w.y === now.getUTCFullYear() && w.m === now.getUTCMonth() + 1);
   const pendingNet = atNow ? pending.reduce((s, p) => s + (p.credit ? p.amount : -p.amount), 0) : 0;
 
   interface BankConnection { key: string; userId: number; name: string; bank: 'mono' | 'sparebank'; bankLabel: string }
@@ -481,6 +481,7 @@ export default function Dashboard() {
     if (!anyCreated && errors.length === 0) toast('Нових транзакцій немає');
     loadStats();
     loadBankStatus();
+    loadPending();
   }
 
   function loadStats() {
