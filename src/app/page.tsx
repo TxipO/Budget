@@ -248,17 +248,19 @@ function PendingList({ rows, cats, onEdit }: { rows: PendingRow[]; cats: Pending
                   </small>
                 </span>
                 <span className="d-hold">
-                  <span className="d-amt">&minus;{formatMoney(p.amount)}</span>
+                  <span className={`d-amt${p.credit ? ' inc' : ''}`}>{p.credit ? '+' : <>&minus;</>}{formatMoney(p.amount)}</span>
                   <small>очікує</small>
                 </span>
               </>
             );
             return (
               <li key={`${p.userId}-${p.id}`} className={`d-pend-row${isExtra ? ' d-tx-row extra' : ''}`} style={vars({ '--k': i - PEND_PREVIEW })} inert={isExtra && !open}>
-                <button type="button" className="d-tx-hit" onClick={() => onEdit(p)} aria-label={`Обрати категорію: ${p.description || 'Без опису'}, ${formatMoney(p.amount)}, очікує підтвердження${cat ? `. Зараз: ${cat.name}` : ''}`}>
-                  {inner}
-                  <Pencil size={15} className="d-tx-pen" aria-hidden="true" />
-                </button>
+                {p.credit
+                  ? <div className="d-tx-hit" style={{ cursor: 'default' }}>{inner}</div>
+                  : <button type="button" className="d-tx-hit" onClick={() => onEdit(p)} aria-label={`Обрати категорію: ${p.description || 'Без опису'}, ${formatMoney(p.amount)}, очікує підтвердження${cat ? `. Зараз: ${cat.name}` : ''}`}>
+                      {inner}
+                      <Pencil size={15} className="d-tx-pen" aria-hidden="true" />
+                    </button>}
               </li>
             );
           })}
@@ -299,6 +301,9 @@ export default function Dashboard() {
   const [pending, setPending] = useState<PendingRow[]>([]);
   const [pendingCats, setPendingCats] = useState<PendingCat[]>([]);
   const [editingHold, setEditingHold] = useState<PendingHold | null>(null);
+  // Pending holds are "now" money: they belong only to a period that ends now, not to a past month/year.
+  const atNow = period === 'all' || (year === now.getUTCFullYear() && (period === 'year' || month === now.getUTCMonth() + 1));
+  const pendingNet = atNow ? pending.reduce((s, p) => s + (p.credit ? p.amount : -p.amount), 0) : 0;
 
   interface BankConnection { key: string; userId: number; name: string; bank: 'mono' | 'sparebank'; bankLabel: string }
   const [bankConnections, setBankConnections] = useState<BankConnection[]>([]);
@@ -348,7 +353,8 @@ export default function Dashboard() {
   // monoIngest.ts, they can still be declined/cancelled), but a purchase
   // that's genuinely just waiting to settle looking identical to "the sync
   // is broken" is exactly what kept generating repeat "не підтягнуло"
-  // reports. Shown separately, never counted in any total.
+  // reports. Shown separately; only added to the displayed free balance
+  // (see pendingNet), never to stored totals.
   // SpareBank reservations ride along (display-only, fetched server-side as an
   // attended request and cached 30 min — see lib/sparebankPending.ts).
   function loadPending() {
@@ -789,7 +795,8 @@ export default function Dashboard() {
                     <span className="d-lb">Вільний залишок</span>
                     {/* formatMoney() alone drops the sign (Math.abs inside) — a
                         net-negative period must read "−", so the signed variant. */}
-                    <div className="d-big"><CountUp value={stats.balance} signed={stats.balance < 0} /></div>
+                    <div className="d-big"><CountUp value={stats.balance + pendingNet} signed={stats.balance + pendingNet < 0} /></div>
+                    {pendingNet !== 0 && <small className="d-lb" style={{ color: 'var(--c-text-muted)' }}>з урахуванням очікуваних: {formatMoneySign(pendingNet)}</small>}
                     {/* Cumulative (all-time) balance + transfers: readable second
                         numbers, not footnotes. "З початку" hides with the
                         "Накопичений залишок" dashboard preference; Перекази moves
@@ -800,7 +807,7 @@ export default function Dashboard() {
                         {sections.banners && (
                           <div>
                             <span className="d-lb">З початку</span>
-                            <b><CountUp value={stats.cumBalance} signed /></b>
+                            <b><CountUp value={stats.cumBalance + pendingNet} signed /></b>
                           </div>
                         )}
                         {poolCard && (
@@ -940,15 +947,15 @@ export default function Dashboard() {
             </section>
           )}
 
-          {/* Pending Monobank holds — not counted anywhere, purely informational.
-              Sits below everything that matters and loads async, so it can never
-              shift the stats above it. */}
+          {/* Pending bank holds (debits and incoming) — counted only in the displayed
+              free balance (pendingNet), not in stored totals. Sits below everything
+              and loads async; the balance line above updates when it arrives. */}
           {pending.length > 0 && (
             <section className="d-card d-pend d-rise" style={vars({ '--i': 7 })} aria-label="Очікують підтвердження">
               <div className="d-ch" style={{ marginBottom: 6 }}>
                 <h2><span className="d-dot" aria-hidden="true" />Очікують підтвердження<span className="d-count">{pending.length}</span></h2>
               </div>
-              <p className="d-note">Банк ще не підтвердив ці покупки — не входять у підсумки, з&apos;являться автоматично після підтвердження.</p>
+              <p className="d-note">Банк ще не підтвердив ці операції — враховані у вільному залишку, у транзакціях з&apos;являться автоматично після підтвердження.</p>
               <PendingList rows={pending} cats={pendingCats} onEdit={setEditingHold} />
             </section>
           )}
