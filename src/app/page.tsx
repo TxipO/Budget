@@ -256,7 +256,7 @@ function PendingList({ rows, cats, onEdit }: { rows: PendingRow[]; cats: Pending
             return (
               <li key={`${p.userId}-${p.id}`} className={`d-pend-row${isExtra ? ' d-tx-row extra' : ''}`} style={vars({ '--k': i - PEND_PREVIEW })} inert={isExtra && !open}>
                 {p.credit
-                  ? <div className="d-tx-hit" style={{ cursor: 'default' }}>{inner}</div>
+                  ? <div className="d-tx-hit" style={{ cursor: 'default' }}>{inner}<Pencil size={15} className="d-tx-pen" aria-hidden="true" style={{ visibility: 'hidden' }} /></div>
                   : <button type="button" className="d-tx-hit" onClick={() => onEdit(p)} aria-label={`Обрати категорію: ${p.description || 'Без опису'}, ${formatMoney(p.amount)}, очікує підтвердження${cat ? `. Зараз: ${cat.name}` : ''}`}>
                       {inner}
                       <Pencil size={15} className="d-tx-pen" aria-hidden="true" />
@@ -796,7 +796,6 @@ export default function Dashboard() {
                     {/* formatMoney() alone drops the sign (Math.abs inside) — a
                         net-negative period must read "−", so the signed variant. */}
                     <div className="d-big"><CountUp value={stats.balance + pendingNet} signed={stats.balance + pendingNet < 0} /></div>
-                    {pendingNet !== 0 && <small className="d-lb" style={{ color: 'var(--c-text-muted)' }}>з урахуванням очікуваних: {formatMoneySign(pendingNet)}</small>}
                     {/* Cumulative (all-time) balance + transfers: readable second
                         numbers, not footnotes. "З початку" hides with the
                         "Накопичений залишок" dashboard preference; Перекази moves
