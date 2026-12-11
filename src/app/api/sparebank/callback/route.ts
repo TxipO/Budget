@@ -81,9 +81,12 @@ export async function GET(req: NextRequest) {
 
     let syncEnabledAccountRow: { id: number; userId: number; accountUid: string; lastSyncedAt: Date | null; syncFloor: Date | null } | null = null;
 
+    const savingsCategories = await prisma.category.findMany({ where: { householdId, type: 'savings', isActive: true }, select: { id: true, name: true } });
+
     const matchedIds = new Set<number>();
     const rows: { id: number; lastSyncedAt: Date | null }[] = [];
     for (let i = 0; i < discovered.length; i++) {
+      let poolLinked = false;
       const acc = discovered[i];
       let details;
       try {
@@ -125,20 +128,27 @@ export async function GET(req: NextRequest) {
           select,
         });
       } else {
+        const label = details?.details || details?.product || `Рахунок ${i + 1}`;
+        // A savings category named like the bank's own account nickname means the user
+        // created it for this account: land it already linked as a tracked savings pool.
+        const pool = savingsCategories.find(c => c.name.trim().toLowerCase() === label.trim().toLowerCase());
+        poolLinked = !!pool;
         row = await prisma.sparebankAccount.create({
           data: {
             userId: user.id,
             accountUid: acc.uid,
             iban,
             identification,
-            label: details?.details || details?.product || `Рахунок ${i + 1}`,
-            syncEnabled: shouldEnable,
-            lastSyncedAt: shouldEnable ? initialWatermark : null,
+            label,
+            categoryId: pool?.id,
+            syncEnabled: shouldEnable || poolLinked,
+            lastSyncedAt: shouldEnable || poolLinked ? initialWatermark : null,
           },
           select,
         });
       }
-      if (row.syncEnabled) syncEnabledAccountRow = row;
+      // An auto-linked pool must not steal the initial-backfill target from the primary account.
+      if (row.syncEnabled && !(poolLinked && syncEnabledAccountRow)) syncEnabledAccountRow = row;
       rows.push(row);
     }
 
