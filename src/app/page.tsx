@@ -303,7 +303,8 @@ export default function Dashboard() {
   const [editingHold, setEditingHold] = useState<PendingHold | null>(null);
   // Pending holds are "now" money: they belong only to a period that ends now, not to a past month/year.
   const atNow = period === 'all' || !!planMonths(period, year, month)?.some(w => w.y === now.getUTCFullYear() && w.m === now.getUTCMonth() + 1);
-  const pendingNet = atNow ? pending.reduce((s, p) => s + (p.credit ? p.amount : -p.amount), 0) : 0;
+  // Incoming Monobank holds are mostly person-to-person transfers (e.g. the 2026-12-11 BSU compensation): shown, not counted.
+  const pendingNet = atNow ? pending.reduce((s, p) => s + (p.credit ? (p.bank === 'mono' ? 0 : p.amount) : -p.amount), 0) : 0;
 
   interface BankConnection { key: string; userId: number; name: string; bank: 'mono' | 'sparebank'; bankLabel: string }
   const [bankConnections, setBankConnections] = useState<BankConnection[]>([]);
@@ -955,7 +956,7 @@ export default function Dashboard() {
               <div className="d-ch" style={{ marginBottom: 6 }}>
                 <h2><span className="d-dot" aria-hidden="true" />Очікують підтвердження<span className="d-count">{pending.length}</span></h2>
               </div>
-              <p className="d-note">Банк ще не підтвердив ці операції — враховані у вільному залишку, у транзакціях з&apos;являться автоматично після підтвердження.</p>
+              <p className="d-note">Банк ще не підтвердив ці операції — враховані у вільному залишку (крім вхідних Monobank), у транзакціях з&apos;являться автоматично після підтвердження.</p>
               <PendingList rows={pending} cats={pendingCats} onEdit={setEditingHold} />
             </section>
           )}
