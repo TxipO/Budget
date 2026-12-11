@@ -70,6 +70,8 @@ export async function syncSparebankAccount(
   householdId: number,
   psu: { ipAddress: string; userAgent?: string } | null,
 ): Promise<SyncResult> {
+  // Hand-added account (Settings): Enable Banking does not know this uid (422 if asked).
+  if (account.accountUid.startsWith('manual:')) return { createdIds: [], reconciledIds: [], previousSyncedAt: account.lastSyncedAt, skippedPending: 0, skippedExisting: 0, skippedError: 0, checked: 0, incomplete: false };
   let dateFrom = account.lastSyncedAt
     ? new Date(account.lastSyncedAt.getTime() - RECONCILIATION_OVERLAP_DAYS * 24 * 3600 * 1000).toISOString().slice(0, 10)
     : new Date(Date.now() - FALLBACK_LOOKBACK_DAYS * 24 * 3600 * 1000).toISOString().slice(0, 10);
