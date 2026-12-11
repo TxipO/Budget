@@ -15,8 +15,6 @@ interface Category { id: number; name: string; type: string; color: string; icon
 // cron refreshes roughly daily) — shown as a warning instead of a quiet number
 // that looks current. Same 1.5-day idea as the weekly check's 3-day alert.
 const BALANCE_STALE_MS = 36 * 3600 * 1000;
-// Same 7-day lead as the dashboard's "needs attention" badge: reconnect before the consent lapses.
-const CONSENT_WARN_MS = 7 * 24 * 3600 * 1000;
 
 // Same formatter as the rest of the app (grouping, NBSP, suffix) in the
 // account's own currency; a currency the app doesn't know keeps the raw code.
@@ -991,15 +989,13 @@ export default function SettingsPage() {
                           </button>
                         ) : (
                           <>
-                            {/* Reconnect while still connected is fine (same flow as after expiry); no «Відключити» button here (the endpoint keeps the account rows, so a reconnect keeps sbTransactionId keys). */}
-                            {sb.validUntil && new Date(sb.validUntil).getTime() - Date.now() < CONSENT_WARN_MS && (
-                              <button
-                                className="d-btn sm"
-                                disabled={sbConnecting === u.id} onClick={() => connectSb(u.id)}
-                              >
-                                {sbConnecting === u.id ? 'Перенаправлення…' : 'Перепідключити'}
-                              </button>
-                            )}
+                            {/* Reconnect is always available while connected (e.g. to share a newly opened account); same flow as after expiry, and a reconnect keeps sbTransactionId keys because the endpoint keeps the account rows. */}
+                            <button
+                              className="d-btn sm"
+                              disabled={sbConnecting === u.id} onClick={() => connectSb(u.id)}
+                            >
+                              {sbConnecting === u.id ? 'Перенаправлення…' : 'Перепідключити'}
+                            </button>
                             <button
                               className="d-btn sm"
                               disabled={sbBalanceRefreshing === u.id} onClick={() => refreshSbBalances(u.id)}
@@ -1172,6 +1168,9 @@ export default function SettingsPage() {
                           onChange={e => setSyncFromDate(prev => ({ ...prev, [u.id]: e.target.value }))}
                         />
                       </label>
+                      <span style={{ fontSize: 12, color: 'var(--c-text-sub)' }}>
+                        Вхід через BankID на сторінці банку. Які рахунки побачить застосунок, вирішує банк.
+                      </span>
                       <button
                         className="d-btn sm" style={{ alignSelf: 'flex-start' }}
                         disabled={sbConnecting === u.id}
