@@ -61,6 +61,8 @@ export async function loadSparebankPending(userId: number, householdId: number, 
     const rate = targetCcy === ISO_4217.NOK ? 1 : await getCachedExchangeRate(ISO_4217.NOK, targetCcy);
     const dateFrom = new Date(Date.now() - LOOKBACK_DAYS * 24 * 3600 * 1000).toISOString().slice(0, 10);
 
+    const own = await prisma.sparebankAccount.findMany({ where: { userId }, select: { identification: true, iban: true } });
+    const ownAccounts = new Set(own.flatMap(a => [a.identification, a.iban]).filter((v): v is string => !!v));
     const items: SbPendingItem[] = [];
     let complete = rate !== null; // an unconverted/skipped/truncated list must not prune intents
     const seen = new Map<string, number>();
@@ -71,6 +73,10 @@ export async function loadSparebankPending(userId: number, householdId: number, 
         for (const item of res.transactions ?? []) {
           // Expenses only; PDNG/HOLD count as pending, anything else (BOOK/CNCL/RJCT/...) is not a reservation.
           if (item.credit_debit_indicator !== 'DBIT' || (item.status && item.status !== 'PDNG' && item.status !== 'HOLD')) continue;
+          // A move to one of the user's own accounts (e.g. into savings/BSU) is not spending; the booked
+          // ingest files it as a savings deposit. SpareBank often omits creditor_account on PDNG, hence the text.
+          const toAcct = item.creditor_account?.other?.identification ?? item.creditor_account?.iban;
+          if ((toAcct && ownAccounts.has(toAcct)) || /^Overførsel mellom egne konti/i.test((item.remittance_information ?? []).join(' '))) continue;
           const raw = Number(item.transaction_amount?.amount);
           // Non-NOK or unconvertible: skipped rather than shown with a wrong number.
           if (!Number.isFinite(raw)) complete = false;
