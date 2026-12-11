@@ -57,7 +57,7 @@ export default function SettingsPage() {
   const [monoCardPick, setMonoCardPick] = useState<Record<number, string>>({});
   const [monoCardBusy, setMonoCardBusy] = useState<number | null>(null);
 
-  interface SbAccount { id: number; label: string; iban: string | null; syncEnabled: boolean; lastSyncedAt: string | null; balanceAmount: number | null; balanceCurrency: string | null; balanceFetchedAt: string | null; categoryId: number | null }
+  interface SbAccount { id: number; label: string; iban: string | null; syncEnabled: boolean; manual: boolean; lastSyncedAt: string | null; balanceAmount: number | null; balanceCurrency: string | null; balanceFetchedAt: string | null; categoryId: number | null }
   const [sbStatus, setSbStatus] = useState<{ userId: number; name: string; connected: boolean; expired: boolean; validUntil: string | null; autoSync: boolean; lastAutoSyncAt: string | null; lastAutoSyncOkAt: string | null; autoSyncFailCount: number; lastSyncError: string | null; accounts: SbAccount[] }[]>([]);
   const [sbAutoSyncToggling, setSbAutoSyncToggling] = useState<number | null>(null);
   const [sbConnecting, setSbConnecting] = useState<number | null>(null);
@@ -67,6 +67,10 @@ export default function SettingsPage() {
   const [sbEditingLabelId, setSbEditingLabelId] = useState<number | null>(null); // accountId
   const [sbLabelInput, setSbLabelInput] = useState('');
   const [sbSavingLabel, setSbSavingLabel] = useState(false);
+  // "Рахунок, якого банк не показує" form (PUT /api/sparebank/account), one open at a time, keyed by userId.
+  const [sbManualFor, setSbManualFor] = useState<number | null>(null);
+  const [sbManual, setSbManual] = useState({ accountNumber: '', label: '', categoryId: '', openingBalance: '' });
+  const [sbManualBusy, setSbManualBusy] = useState(false);
 
   // Which bank is picked in the not-yet-connected dropdown, per user — only
   // relevant before a connection exists; once connected, the row just shows
@@ -390,6 +394,29 @@ export default function SettingsPage() {
       toast('Помилка з’єднання', 'error');
     } finally {
       setSbAccountToggling(null);
+    }
+  }
+
+  async function addSbManualAccount(userId: number) {
+    if (sbManualBusy) return;
+    setSbManualBusy(true);
+    try {
+      const res = await fetch('/api/sparebank/account', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId, accountNumber: sbManual.accountNumber, label: sbManual.label, categoryId: Number(sbManual.categoryId),
+          ...(sbManual.openingBalance.trim() ? { openingBalance: Number(sbManual.openingBalance.replace(',', '.')) } : {}),
+        }),
+      });
+      if (!res.ok) { toast((await res.json().catch(() => null))?.error || 'Не вдалося додати рахунок', 'error'); return; }
+      toast('Рахунок додано', 'success');
+      setSbManualFor(null);
+      setSbManual({ accountNumber: '', label: '', categoryId: '', openingBalance: '' });
+      loadSbStatus();
+    } catch {
+      toast('Помилка з’єднання', 'error');
+    } finally {
+      setSbManualBusy(false);
     }
   }
 
@@ -1053,14 +1080,18 @@ export default function SettingsPage() {
                               </span>
                               <BalanceAge fetchedAt={a.balanceFetchedAt} />
                             </div>
-                            <label style={{ display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
-                              <input
-                                type="checkbox" checked={a.syncEnabled}
-                                disabled={sbAccountToggling === a.id}
-                                onChange={e => toggleSbAccountSync(a.id, e.target.checked)}
-                              />
-                              Синхронізувати
-                            </label>
+                            {a.manual ? (
+                              <span style={{ color: 'var(--c-text-muted)' }}>додано вручну</span>
+                            ) : (
+                              <label style={{ display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
+                                <input
+                                  type="checkbox" checked={a.syncEnabled}
+                                  disabled={sbAccountToggling === a.id}
+                                  onChange={e => toggleSbAccountSync(a.id, e.target.checked)}
+                                />
+                                Синхронізувати
+                              </label>
+                            )}
                           </div>
                           {/* Ф2: mark this account as a tracked savings pool
                               (e.g. Подушка -> "Фінансова подушка") — replaces
@@ -1083,6 +1114,51 @@ export default function SettingsPage() {
                         </div>
                       ))}
                     </div>
+
+                    {/* SpareBank does not expose every account (e.g. BSU): add it by hand so
+                        transfers TO it count as savings deposits. Never synced. */}
+                    {sbManualFor !== u.id ? (
+                      <button className="d-btn sm" style={{ marginTop: 8 }} onClick={() => setSbManualFor(u.id)}>
+                        + Рахунок, якого банк не показує
+                      </button>
+                    ) : (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 8 }}>
+                        <input
+                          className="input-field" style={{ fontSize: 12, padding: '3px 6px' }} inputMode="numeric"
+                          placeholder="Номер рахунку (11 цифр)" value={sbManual.accountNumber}
+                          onChange={e => setSbManual(m => ({ ...m, accountNumber: e.target.value }))}
+                        />
+                        <input
+                          className="input-field" style={{ fontSize: 12, padding: '3px 6px' }}
+                          placeholder="Назва, напр. BSU" value={sbManual.label}
+                          onChange={e => setSbManual(m => ({ ...m, label: e.target.value }))}
+                        />
+                        <select
+                          className="input-field" style={{ fontSize: 12, padding: '3px 6px' }}
+                          value={sbManual.categoryId} onChange={e => setSbManual(m => ({ ...m, categoryId: e.target.value }))}
+                        >
+                          <option value="">Категорія заощаджень…</option>
+                          {cats.filter(c => c.type === 'savings' && c.isActive).map(c => (
+                            <option key={c.id} value={c.id}>{c.name}</option>
+                          ))}
+                        </select>
+                        <input
+                          className="input-field" style={{ fontSize: 12, padding: '3px 6px' }} inputMode="decimal"
+                          placeholder="Поточний залишок, NOK (необов’язково)" value={sbManual.openingBalance}
+                          onChange={e => setSbManual(m => ({ ...m, openingBalance: e.target.value }))}
+                        />
+                        <div style={{ display: 'flex', gap: 8 }}>
+                          <button
+                            className="d-btn sm"
+                            disabled={sbManualBusy || !sbManual.accountNumber.trim() || !sbManual.label.trim() || !sbManual.categoryId}
+                            onClick={() => addSbManualAccount(u.id)}
+                          >
+                            {sbManualBusy ? 'Додаю…' : 'Додати'}
+                          </button>
+                          <button className="d-btn sm" disabled={sbManualBusy} onClick={() => setSbManualFor(null)}>Скасувати</button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
 

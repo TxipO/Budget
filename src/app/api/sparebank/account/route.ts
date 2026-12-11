@@ -26,9 +26,10 @@ export async function POST(req: NextRequest) {
 
     const account = await prisma.sparebankAccount.findUnique({
       where: { id: Number(accountId) },
-      select: { userId: true, user: { select: { householdId: true } } },
+      select: { userId: true, accountUid: true, user: { select: { householdId: true } } },
     });
     if (!account || account.user.householdId !== householdId) return badRequest('Рахунок не знайдено');
+    if (syncEnabled === true && account.accountUid.startsWith('manual:')) return badRequest('Цей рахунок банк не надає — синхронізація неможлива');
 
     const data: { label?: string; syncEnabled?: boolean; lastSyncedAt?: Date; categoryId?: number | null } = {};
     if (label !== undefined) data.label = label.trim();
@@ -60,6 +61,51 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true, account: updated });
   } catch (e) {
     console.error('[sparebank/account POST]', e);
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
+  }
+}
+
+// Adds an account the bank does not expose through Enable Banking (e.g. a BSU
+// savings account) by hand, so transfers TO it are recognised as deposits into
+// its savings pool. The row is never synced (accountUid starts with 'manual:',
+// which every Enable Banking call site skips); sparebankIngest matches the
+// transfer's counterparty by `identification` (BBAN, 11 digits, no separators).
+export async function PUT(req: NextRequest) {
+  try {
+    const householdId = await requireHouseholdId(req);
+    if (!householdId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    const { userId, accountNumber, label, categoryId, openingBalance } = await req.json();
+    if (!isPositiveInt(Number(userId))) return badRequest('Невалідний користувач');
+    const digits = typeof accountNumber === 'string' ? accountNumber.replace(/[\s.]/g, '') : '';
+    if (!/^\d{11}$/.test(digits)) return badRequest('Номер рахунку має містити 11 цифр');
+    if (typeof label !== 'string' || !label.trim()) return badRequest('Невалідна назва');
+    if (!isPositiveInt(Number(categoryId))) return badRequest('Невалідна категорія');
+    const opening = openingBalance === undefined || openingBalance === null || openingBalance === '' ? 0 : Number(openingBalance);
+    if (!Number.isFinite(opening) || opening < 0) return badRequest('Невалідний залишок');
+
+    const user = await prisma.user.findUnique({ where: { id: Number(userId) }, select: { householdId: true } });
+    if (!user || user.householdId !== householdId) return badRequest('Користувача не знайдено');
+    const cat = await prisma.category.findUnique({ where: { id: Number(categoryId) }, select: { householdId: true, isActive: true, type: true } });
+    if (!cat || cat.householdId !== householdId || !cat.isActive || cat.type !== 'savings') return badRequest('Категорія має бути активною категорією типу "Збереження"');
+    const dup = await prisma.sparebankAccount.findFirst({ where: { userId: Number(userId), identification: digits }, select: { id: true } });
+    if (dup) return badRequest('Такий рахунок уже додано');
+
+    const account = await prisma.$transaction(async tx => {
+      const created = await tx.sparebankAccount.create({
+        data: { userId: Number(userId), accountUid: `manual:${Number(userId)}:${digits}`, identification: digits, label: label.trim(), syncEnabled: false, categoryId: Number(categoryId) },
+        select: { id: true, label: true, syncEnabled: true, categoryId: true },
+      });
+      // poolCorrection: counts toward the pot only, never toward budget totals.
+      if (opening > 0) {
+        await tx.transaction.create({
+          data: { amount: opening, date: new Date(), categoryId: Number(categoryId), userId: Number(userId), householdId, source: 'manual', details: 'Стартовий залишок', poolCorrection: true, savingsWithdrawal: false },
+        });
+      }
+      return created;
+    });
+    return NextResponse.json({ ok: true, account });
+  } catch (e) {
+    console.error('[sparebank/account PUT]', e);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }
