@@ -20,6 +20,8 @@ export interface BalanceResult {
 }
 
 export async function refreshSparebankBalance(account: { id: number; accountUid: string }, psu: Psu): Promise<BalanceResult> {
+  // Hand-added account (the bank does not expose it): there is no uid to ask Enable Banking about.
+  if (account.accountUid.startsWith('manual:')) return { ok: false, amount: null, currency: null };
   try {
     const data = await getBalances(account.accountUid, psu);
     // "CLBD" (closing booked) is the settled balance, not "expected" (XPCD,

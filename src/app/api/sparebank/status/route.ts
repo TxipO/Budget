@@ -19,7 +19,7 @@ export async function GET(req: NextRequest) {
         id: true, name: true, sbSessionEnc: true, sbValidUntil: true,
         sbAutoSync: true, sbLastAutoSyncAt: true, sbLastAutoSyncOkAt: true, sbSyncFailCount: true, sbLastSyncError: true,
         sparebankAccounts: {
-          select: { id: true, label: true, iban: true, syncEnabled: true, lastSyncedAt: true, balanceAmount: true, balanceCurrency: true, balanceFetchedAt: true, categoryId: true },
+          select: { id: true, label: true, iban: true, accountUid: true, syncEnabled: true, lastSyncedAt: true, balanceAmount: true, balanceCurrency: true, balanceFetchedAt: true, categoryId: true },
           orderBy: { id: 'asc' },
         },
       },
@@ -46,6 +46,7 @@ export async function GET(req: NextRequest) {
         label: a.label,
         iban: a.iban,
         syncEnabled: a.syncEnabled,
+        manual: a.accountUid.startsWith('manual:'),
         lastSyncedAt: a.lastSyncedAt,
         balanceAmount: a.balanceAmount,
         balanceCurrency: a.balanceCurrency,

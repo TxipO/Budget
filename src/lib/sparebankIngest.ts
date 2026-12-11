@@ -85,10 +85,13 @@ async function findTransferCounterpartAccountId(userId: number, counterpart: SbA
   const match = await prisma.sparebankAccount.findFirst({
     where: {
       userId,
-      syncEnabled: true,
-      OR: [
-        ...(identification ? [{ identification }] : []),
-        ...(iban ? [{ iban }] : []),
+      AND: [
+        // A hand-added account (Settings, "manual:" uid) is never synced but is a valid transfer target.
+        { OR: [{ syncEnabled: true }, { accountUid: { startsWith: 'manual:' } }] },
+        { OR: [
+          ...(identification ? [{ identification }] : []),
+          ...(iban ? [{ iban }] : []),
+        ] },
       ],
     },
     select: { id: true },
