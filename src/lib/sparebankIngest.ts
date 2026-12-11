@@ -612,6 +612,7 @@ export async function ingestTransaction(userId: number, householdId: number, ite
   let categoryId: number;
   let categorySource: string | null = null; // only the no-transfer-match branch below actually runs guessCategoryId
   let guessed = false; // set only by the guessCategoryId branch: the only one travel mode may override
+  let companionCategoryId: number | null = null; // see the pool -> manual pool note in the transfer branch
 
   if (transferAccountId !== null) {
     // Known movement between this user's own accounts. Ф2 (2026-08-29): ask
@@ -625,7 +626,7 @@ export async function ingestTransaction(userId: number, householdId: number, ite
     // history of what this used to get wrong.
     const [selfAcct, counterpartAcct] = await Promise.all([
       prisma.sparebankAccount.findUnique({ where: { id: selfAccountId }, select: { categoryId: true, category: { select: { isActive: true, type: true } } } }),
-      prisma.sparebankAccount.findUnique({ where: { id: transferAccountId }, select: { categoryId: true, category: { select: { isActive: true, type: true } } } }),
+      prisma.sparebankAccount.findUnique({ where: { id: transferAccountId }, select: { accountUid: true, categoryId: true, category: { select: { isActive: true, type: true } } } }),
     ]);
     const selfIsPool = !!(selfAcct?.categoryId && selfAcct.category?.isActive && selfAcct.category.type === 'savings');
     const counterpartIsPool = !!(counterpartAcct?.categoryId && counterpartAcct.category?.isActive && counterpartAcct.category.type === 'savings');
@@ -634,6 +635,8 @@ export async function ingestTransaction(userId: number, householdId: number, ite
     // than silently pick one; not worth modeling further until it's a real
     // household's actual setup.
     const poolCategoryId = selfIsPool ? selfAcct!.categoryId! : counterpartIsPool ? counterpartAcct!.categoryId! : null;
+    // Pool -> hand-added pool (e.g. Подушка -> BSU): the manual account is never synced, so its leg never arrives.
+    if (selfIsPool && counterpartIsPool && counterpartAcct!.accountUid.startsWith('manual:')) companionCategoryId = counterpartAcct!.categoryId!;
 
     if (poolCategoryId !== null) {
       if (selfIsPool) savingsWithdrawal = !savingsWithdrawal;
@@ -808,6 +811,13 @@ export async function ingestTransaction(userId: number, householdId: number, ite
     // a benign "someone else already recorded this" outcome, not an error.
     if (e?.code === 'P2002') return { status: 'skipped_duplicate' };
     throw e;
+  }
+
+  // Other pot's leg for a pool -> hand-added pool transfer; created only here (dedup/reconcile return earlier), so never duplicated.
+  if (companionCategoryId !== null) {
+    await prisma.transaction.create({
+      data: { householdId, date, categoryId: companionCategoryId, categorySource: null, amount, details, userId, source: 'sparebank', savingsWithdrawal: !savingsWithdrawal, isTransfer: false },
+    });
   }
 
   // Consumed only when its category was usable (a rejected one expires instead of being lost).
