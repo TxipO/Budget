@@ -62,7 +62,7 @@ export async function GET(req: NextRequest) {
         fetchedAt: prev && prev.fetchedAt < a.balanceFetchedAt! ? prev.fetchedAt : a.balanceFetchedAt!,
       });
     }
-    const savingsWithBank = savingsByCategory.map(s => ({ ...s, bank: bankByCategory.get(s.categoryId) ?? null }));
+    const savingsWithBank = savingsByCategory.map(s => ({ ...s, bank: year >= nowYear ? bankByCategory.get(s.categoryId) ?? null : null })); // today's bank balance vs a past year's end would show a bogus diff
 
     const months = Array.from({ length: 12 }, () => ({
       income: 0, expenses: 0, savings: 0, balance: 0,
@@ -156,7 +156,7 @@ export async function GET(req: NextRequest) {
 
       // What actually sits in savings now (sum of the pots' balances at the year's end)
       const totalSaved = savingsByCategory.reduce((s, c) => s + c.balance, 0);
-      if (totalSaved > 0) insights.push({ text: `Зараз у заощадженнях: ${fmt(totalSaved)}`, tone: 'good' });
+      if (totalSaved > 0) insights.push({ text: `${year >= nowYear ? 'Зараз у заощадженнях' : `У заощадженнях на кінець ${year}`}: ${fmt(totalSaved)}`, tone: 'good' });
     }
 
     return NextResponse.json({ months, insights, savingsByCategory: savingsWithBank });

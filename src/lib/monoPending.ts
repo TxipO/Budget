@@ -50,6 +50,7 @@ export interface PendingItem {
   amount: number;
   currency: string;
   time: number;
+  credit?: true; // incoming hold (refund/transfer in); absent = a debit
 }
 
 export async function loadPending(userId: number, householdId: number): Promise<PendingItem[]> {
@@ -137,6 +138,7 @@ export async function loadPending(userId: number, householdId: number): Promise<
         amount: amountTarget,
         currency: MONO_CCY_NAMES[i.currencyCode] ?? String(i.currencyCode),
         time: i.time,
+        ...(rawAmount > 0 && { credit: true as const }),
       });
     } else if (floorMs === null || i.time * 1000 >= floorMs) {
       // No-op for anything already recorded (idempotent via monoStatementId);

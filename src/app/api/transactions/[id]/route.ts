@@ -200,6 +200,16 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
             skipDuplicates: true,
           })]
         : []),
+      // A pool companion leg (`<key>~pair`, see sparebankIngest) goes with its main row, tombstoned too.
+      ...(owned.source === 'sparebank' && owned.userId && owned.sbTransactionId && !owned.sbTransactionId.endsWith('~pair')
+        ? [
+            prisma.deletedBankTransaction.createMany({
+              data: [{ householdId, userId: owned.userId, source: 'sparebank', bankKey: `${owned.sbTransactionId}~pair` }],
+              skipDuplicates: true,
+            }),
+            prisma.transaction.deleteMany({ where: { userId: owned.userId, sbTransactionId: `${owned.sbTransactionId}~pair` } }),
+          ]
+        : []),
       prisma.transaction.delete({ where: { id } }),
     ]);
     return NextResponse.json({ ok: true });

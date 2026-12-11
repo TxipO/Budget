@@ -187,13 +187,16 @@ input[type="checkbox"], input[type="radio"] {
   height: 18px;
   margin: 0;
   background: var(--c-raised);
-  border: 1.5px solid var(--c-border-hi);
+  border: 1.5px solid var(--c-text-muted); /* >=3:1 on every surface, both themes */
   border-radius: 5px;
   cursor: pointer;
   transition: background-color 150ms var(--ease-out), border-color 150ms var(--ease-out);
 }
 input[type="radio"] { border-radius: 50%; }
-input[type="checkbox"]:hover, input[type="radio"]:hover { border-color: var(--c-text-muted); }
+input[type="checkbox"]:hover, input[type="radio"]:hover { border-color: var(--c-text-sec); }
+@media (forced-colors: active) {
+  input[type="checkbox"], input[type="radio"] { -webkit-appearance: auto; appearance: auto; }
+}
 input[type="checkbox"]:checked, input[type="radio"]:checked { background: var(--c-brand); border-color: var(--c-brand); }
 input[type="checkbox"]::before {
   content: '';
@@ -711,7 +714,7 @@ select.input-field option {
 .d-count { min-width: 24px; height: 24px; padding: 0 8px; border-radius: 999px; display: inline-grid; place-items: center; background: var(--chip-am-bg); color: var(--chip-am-fg); font-size: 13px; font-weight: 700; }
 .d-pend-list { display: flex; flex-direction: column; gap: 2px; margin-top: 12px; }
 .d-pend-row { min-width: 0; border-radius: 18px; transition: background 0.15s; }
-.d-pend-row:hover, .d-pend-row:focus-within { background: var(--c-raised); }
+.d-pend-row:not(.ro):hover, .d-pend-row:focus-within { background: var(--c-raised); }
 .d-pend-row .d-tx-hit { min-height: 60px; border-radius: inherit; cursor: pointer; }
 .d-pend-row .d-tx-main small { white-space: normal; }
 .d-pend-row + .d-pend-row { border-top: 1px solid var(--c-line); border-radius: 0; }

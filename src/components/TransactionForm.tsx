@@ -266,7 +266,7 @@ export default function TransactionForm({ onClose, onSaved, initial, editId, sou
             <div style={{ display: 'flex', gap: 8 }}>
               {(['income', 'expense', 'savings'] as const).map(t => (
                 <button
-                  key={t} type="button"
+                  key={t} type="button" aria-pressed={form.type === t}
                   onClick={() => { setScopeChoice(null); setForm(f => ({ ...f, type: t, categoryId: '' })); }}
                   style={{
                     flex: 1, padding: '11px 4px', borderRadius: 8, border: 'none',
@@ -275,12 +275,12 @@ export default function TransactionForm({ onClose, onSaved, initial, editId, sou
                       ? t === 'income'  ? 'rgba(34,197,94,0.2)'
                       : t === 'expense' ? 'rgba(239,68,68,0.2)'
                       : 'rgba(245,158,11,0.2)'
-                      : 'rgba(255,255,255,0.04)',
+                      : 'var(--c-hover)',
                     color: form.type === t
                       ? t === 'income'  ? 'var(--c-pos-text)'
                       : t === 'expense' ? 'var(--c-neg-text)'
                       : 'var(--c-warn-text)'
-                      : '#64748B',
+                      : 'var(--c-text-muted)',
                     transition: 'all 0.15s',
                   }}
                 >
@@ -321,13 +321,13 @@ export default function TransactionForm({ onClose, onSaved, initial, editId, sou
               <div style={{ display: 'flex', gap: 8 }}>
                 {([{ v: false, label: 'Внесок' }, { v: true, label: 'Зняття' }] as const).map(opt => (
                   <button
-                    key={String(opt.v)} type="button"
+                    key={String(opt.v)} type="button" aria-pressed={form.savingsWithdrawal === opt.v}
                     onClick={() => setForm(f => ({ ...f, savingsWithdrawal: opt.v }))}
                     style={{
                       flex: 1, padding: '8px 4px', borderRadius: 8, border: 'none',
                       cursor: 'pointer', fontSize: 13, fontWeight: 600, fontFamily: 'inherit', transition: 'all 0.15s',
-                      background: form.savingsWithdrawal === opt.v ? 'rgba(245,158,11,0.2)' : 'rgba(255,255,255,0.04)',
-                      color: form.savingsWithdrawal === opt.v ? 'var(--c-warn-text)' : '#64748B',
+                      background: form.savingsWithdrawal === opt.v ? 'rgba(245,158,11,0.2)' : 'var(--c-hover)',
+                      color: form.savingsWithdrawal === opt.v ? 'var(--c-warn-text)' : 'var(--c-text-muted)',
                     }}
                   >
                     {opt.label}
@@ -368,7 +368,7 @@ export default function TransactionForm({ onClose, onSaved, initial, editId, sou
                     key={i}
                     style={{
                       display: 'flex', alignItems: 'center', gap: 6,
-                      background: 'rgba(255,255,255,0.06)', color: 'var(--c-text-sec)',
+                      background: 'var(--c-hover)', color: 'var(--c-text-sec)',
                       borderRadius: 8, padding: '4px 6px 4px 10px', fontSize: 12,
                     }}
                   >
@@ -421,7 +421,7 @@ export default function TransactionForm({ onClose, onSaved, initial, editId, sou
                         flex: 1, padding: '11px 4px', borderRadius: 8, border: 'none', minWidth: 0,
                         cursor: ownerLocked ? 'default' : 'pointer', fontSize: 13, fontWeight: 600, fontFamily: 'inherit', transition: 'all 0.15s',
                         opacity: ownerLocked && !on ? 0.5 : 1,
-                        background: on ? (opt.id ? 'rgba(249,115,22,0.2)' : 'var(--c-hover)') : 'rgba(255,255,255,0.04)',
+                        background: on ? (opt.id ? 'rgba(249,115,22,0.2)' : 'var(--c-border-hi)') : 'var(--c-hover)',
                         color: on ? (opt.id ? 'var(--c-accent-hi)' : 'var(--c-text-sec)') : 'var(--c-text-muted)',
                       }}
                     >
@@ -442,14 +442,14 @@ export default function TransactionForm({ onClose, onSaved, initial, editId, sou
               for whatever case doesn't fit either automatic rule. */}
           <div>
             <button
-              type="button"
+              type="button" aria-pressed={form.isTransfer}
               onClick={() => setForm(f => ({ ...f, isTransfer: !f.isTransfer }))}
               style={{
                 width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
                 padding: '10px 4px', borderRadius: 8, border: 'none', cursor: 'pointer',
                 fontSize: 13, fontWeight: 600, fontFamily: 'inherit', transition: 'all 0.15s',
-                background: form.isTransfer ? 'rgba(100,116,139,0.25)' : 'rgba(255,255,255,0.04)',
-                color: form.isTransfer ? 'var(--c-text-sec)' : '#64748B',
+                background: form.isTransfer ? 'rgba(100,116,139,0.25)' : 'var(--c-hover)',
+                color: form.isTransfer ? 'var(--c-text-sec)' : 'var(--c-text-muted)',
               }}
             >
               <EyeOff size={15} />
@@ -488,7 +488,7 @@ export default function TransactionForm({ onClose, onSaved, initial, editId, sou
                   style={{
                     textAlign: 'left', padding: '12px 14px', minHeight: 44, borderRadius: 10, cursor: 'pointer', fontFamily: 'inherit',
                     border: `1px solid ${scope === opt.v ? '#F97316' : 'var(--c-border-hi)'}`,
-                    background: scope === opt.v ? 'rgba(249,115,22,0.12)' : 'rgba(255,255,255,0.04)',
+                    background: scope === opt.v ? 'rgba(249,115,22,0.12)' : 'var(--c-hover)',
                     color: 'var(--c-text)', display: 'flex', flexDirection: 'column', gap: 2,
                   }}
                 >

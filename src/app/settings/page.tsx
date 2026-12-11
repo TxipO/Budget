@@ -1,7 +1,8 @@
 'use client';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { Plus, Trash2, Upload, CheckCircle, Sun, Moon, Landmark, Pencil, UserPlus, AlertTriangle, Lock } from 'lucide-react';
-import { CATEGORY_PALETTE } from '@/lib/utils';
+import { CATEGORY_PALETTE, plural } from '@/lib/utils';
+import { useCurrency } from '@/lib/useCurrency';
 import { toast } from '@/lib/toast';
 import { CURRENCIES, formatMoney as formatMoneyIn } from '@/lib/currencies';
 import { useTheme } from '@/lib/theme';
@@ -38,6 +39,7 @@ function BalanceAge({ fetchedAt }: { fetchedAt: string | null }) {
 }
 
 export default function SettingsPage() {
+  const { suffix } = useCurrency();
   const [cats, setCats] = useState<Category[]>([]);
   const [form, setForm] = useState({ name: '', type: 'expense', color: CATEGORY_PALETTE[0], icon: 'circle', lockedFromModes: false });
   const [importStatus, setImportStatus] = useState<'idle' | 'loading' | 'done' | 'error'>('idle');
@@ -93,6 +95,7 @@ export default function SettingsPage() {
 
   const [newUserName, setNewUserName] = useState('');
   const [addingUser, setAddingUser] = useState(false);
+  const [addingCat, setAddingCat] = useState(false);
   const [editingUserId, setEditingUserId] = useState<number | null>(null);
   const [editUserName, setEditUserName] = useState('');
   const [savingUserId, setSavingUserId] = useState<number | null>(null);
@@ -405,7 +408,7 @@ export default function SettingsPage() {
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           userId, accountNumber: sbManual.accountNumber, label: sbManual.label, categoryId: Number(sbManual.categoryId),
-          ...(sbManual.openingBalance.trim() ? { openingBalance: Number(sbManual.openingBalance.replace(',', '.')) } : {}),
+          ...(sbManual.openingBalance.trim() ? { openingBalance: Number(sbManual.openingBalance.replace(/[\s\u00a0]+/g, '').replace(',', '.')) } : {}),
         }),
       });
       if (!res.ok) { toast((await res.json().catch(() => null))?.error || 'Не вдалося додати рахунок', 'error'); return; }
@@ -558,6 +561,8 @@ export default function SettingsPage() {
 
   async function addCat(e: React.FormEvent) {
     e.preventDefault();
+    if (addingCat) return;
+    setAddingCat(true);
     try {
       const res = await fetch('/api/categories', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -569,6 +574,8 @@ export default function SettingsPage() {
       loadCats();
     } catch {
       toast('Помилка з’єднання', 'error');
+    } finally {
+      setAddingCat(false);
     }
   }
 
@@ -875,8 +882,8 @@ export default function SettingsPage() {
         {llmStatus && llmStatus.status !== 'unknown' && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, marginBottom: 16, color: llmStatus.status === 'alive' ? 'var(--c-pos-text)' : 'var(--c-accent-text)' }}>
             {llmStatus.status === 'alive'
-              ? <><CheckCircle size={13} /> Авто-категоризація (Groq): працює — {llmStatus.llmCount} рішень за {llmStatus.lookbackDays} днів</>
-              : <><AlertTriangle size={13} /> Авто-категоризація (Groq): не спрацювала жодного разу за {llmStatus.lookbackDays} днів, хоча {llmStatus.fallbackCount} транзакцій впали в "Незрозуміло" — перевірте GROQ_API_KEY</>}
+              ? <><CheckCircle size={13} /> Авто-категоризація (Groq): працює — {llmStatus.llmCount} {plural(llmStatus.llmCount, "рішення", "рішення", "рішень")} за {llmStatus.lookbackDays} {plural(llmStatus.lookbackDays, "день", "дні", "днів")}</>
+              : <><AlertTriangle size={13} /> Авто-категоризація (Groq): не спрацювала жодного разу за {llmStatus.lookbackDays} {plural(llmStatus.lookbackDays, "день", "дні", "днів")}, хоча {llmStatus.fallbackCount} {plural(llmStatus.fallbackCount, "транзакція впала", "транзакції впали", "транзакцій впали")} в "Незрозуміло" — перевірте GROQ_API_KEY</>}
           </div>
         )}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -1144,7 +1151,7 @@ export default function SettingsPage() {
                         </select>
                         <input
                           className="input-field" style={{ fontSize: 12, padding: '3px 6px' }} inputMode="decimal"
-                          placeholder="Поточний залишок, NOK (необов’язково)" value={sbManual.openingBalance}
+                          placeholder={`Поточний залишок, ${suffix} (необов’язково)`} value={sbManual.openingBalance}
                           onChange={e => setSbManual(m => ({ ...m, openingBalance: e.target.value }))}
                         />
                         <div style={{ display: 'flex', gap: 8 }}>
@@ -1176,7 +1183,7 @@ export default function SettingsPage() {
                     {sb.autoSync && (
                       <span style={{ fontSize: 12, color: sb.autoSyncFailCount > 0 ? 'var(--c-accent-text)' : 'var(--c-text-muted)' }}>
                         {sb.autoSyncFailCount > 0
-                          ? `Востаннє успішно: ${sb.lastAutoSyncOkAt ? new Date(sb.lastAutoSyncOkAt).toLocaleString('uk-UA') : 'ще ніколи'}. Не вдалось ${sb.autoSyncFailCount} раз(и) поспіль${sb.lastSyncError ? `: ${sb.lastSyncError}` : ''}`
+                          ? `Востаннє успішно: ${sb.lastAutoSyncOkAt ? new Date(sb.lastAutoSyncOkAt).toLocaleString('uk-UA') : 'ще ніколи'}. Не вдалось ${sb.autoSyncFailCount} ${plural(sb.autoSyncFailCount, "раз", "рази", "разів")} поспіль${sb.lastSyncError ? `: ${sb.lastSyncError}` : ''}`
                           : sb.lastAutoSyncOkAt
                             ? `Востаннє успішно: ${new Date(sb.lastAutoSyncOkAt).toLocaleString('uk-UA')}`
                             : 'Ще не запускалась'}
@@ -1325,7 +1332,7 @@ export default function SettingsPage() {
               ))}
             </div>
           </div>
-          <button type="submit" className="d-btn"><Plus size={15} /> Додати</button>
+          <button type="submit" disabled={addingCat} className="d-btn"><Plus size={15} /> Додати</button>
           <label style={{ flexBasis: '100%', display: 'flex', alignItems: 'flex-start', gap: 8, cursor: 'pointer' }}>
             <input type="checkbox" checked={form.lockedFromModes} onChange={e => setForm(f => ({ ...f, lockedFromModes: e.target.checked }))} style={{ marginTop: 3 }} />
             <span style={{ fontSize: 14, color: 'var(--c-text-sec)' }}>

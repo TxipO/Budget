@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useState, useRef, Fragment, type CSSProperties } from 'react';
 import { Plus, Search, Trash2, Pencil, ChevronLeft, ChevronRight, Download, Globe, AlertTriangle, Landmark, TrendingUp, TrendingDown, PiggyBank, ArrowLeftRight } from 'lucide-react';
-import { MONTH_NAMES, TYPE_LABELS, BANK_SYNC_COLOR } from '@/lib/utils';
+import { MONTH_NAMES, TYPE_LABELS, BANK_SYNC_COLOR, plural } from '@/lib/utils';
 import { useCurrency } from '@/lib/useCurrency';
 import TransactionForm from '@/components/TransactionForm';
 import CategoryIcon from '@/components/CategoryIcon';
@@ -284,7 +284,7 @@ export default function TransactionsPage() {
         <div className="dash-title">
           <h1>Транзакції</h1>
           <span className="d-note">
-            {loading ? <span className="skel" style={{ height: 14, width: 80 }} /> : `${filtered.length} записів`}
+            {loading ? <span className="skel" style={{ height: 14, width: 80 }} /> : `${filtered.length} ${plural(filtered.length, "запис", "записи", "записів")}`}
           </span>
         </div>
         <div className="tx-stepper" style={{ opacity: globalSearch ? 0.35 : 1, pointerEvents: globalSearch ? 'none' : 'auto' }}>

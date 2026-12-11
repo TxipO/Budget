@@ -103,6 +103,8 @@ export async function syncSparebankAccount(
       // every OTHER transaction in the page behind it.
       try {
         const outcome = await ingestTransaction(account.userId, householdId, item, account.id, occurrenceCounts);
+        // Companion legs are created rows too: "Скасувати" must delete them with the main row.
+        if (outcome.extraIds?.length) createdIds.push(...outcome.extraIds);
         if (outcome.status === 'created' && outcome.id) createdIds.push(outcome.id);
         else if (outcome.status === 'reconciled' && outcome.id) reconciledIds.push(outcome.id);
         else if (outcome.status === 'skipped_pending') skippedPending++;
@@ -131,6 +133,8 @@ export async function syncSparebankAccount(
   // continuationKey still set here = the loop ran out of pages, not data.
   const incomplete = skippedError > 0 || !!continuationKey;
   if (!incomplete) await prisma.sparebankAccount.update({ where: { id: account.id }, data: { lastSyncedAt: new Date() } });
+  // A just-booked reservation must not stay in the cached pending list (it would count twice in the free balance).
+  if (createdIds.length) await prisma.appSetting.deleteMany({ where: { key: `sbPending:${account.userId}` } });
 
   return { createdIds, reconciledIds, previousSyncedAt, skippedPending, skippedExisting, skippedError, checked, incomplete };
 }

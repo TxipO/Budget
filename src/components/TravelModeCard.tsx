@@ -4,6 +4,7 @@ import { Plane, X } from 'lucide-react';
 import { toast } from '@/lib/toast';
 import { useCurrency } from '@/lib/useCurrency';
 import { useDialogFocus } from './useDialogFocus';
+import { plural } from '@/lib/utils';
 
 interface Trip { id: number; name: string; accounts: string[]; startDate: string; endDate: string | null; active: boolean; total: number }
 interface AccountOpt { key: string; label: string; pool: boolean }
@@ -11,7 +12,7 @@ interface Candidate { id: number; date: string; merchant: string; amount: number
 
 const dm = (d: string) => `${d.slice(8, 10)}.${d.slice(5, 7)}`; // 'YYYY-MM-DD' -> 'DD.MM', no Date (timezone-proof)
 const todayUtc = () => new Date().toISOString().slice(0, 10);
-const accountsWord = (n: number) => `${n} ${n % 10 === 1 && n % 100 !== 11 ? 'рахунок' : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? 'рахунки' : 'рахунків'}`;
+const accountsWord = (n: number) => `${n} ${plural(n, 'рахунок', 'рахунки', 'рахунків')}`;
 
 const TRIPS_CHANGED = 'trips-changed'; // lets the banner and icon instances on one page stay in sync
 

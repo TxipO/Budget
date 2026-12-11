@@ -427,6 +427,8 @@ export async function ingestStatementItem(userId: number, householdId: number, i
     await settleCrossBankPartner(crossBankMatchId);
     await ensureCrossBankFee(createdId, crossBankMatchId);
   }
+  // A just-settled hold must not stay in the cached pending list (it would count twice in the free balance).
+  await prisma.appSetting.deleteMany({ where: { key: `monoPending:${userId}` } });
 
   return 'created';
 }

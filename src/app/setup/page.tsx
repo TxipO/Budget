@@ -76,7 +76,7 @@ export default function SetupPage() {
 
         {count !== null && Array.from({ length: count }).map((_, i) => (
           <div key={i} style={{ width: '100%' }}>
-            <label style={{ fontSize: 12, color: '#64748B', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', display: 'block', marginBottom: 6 }}>
+            <label style={{ fontSize: 12, color: 'var(--c-text-muted)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', display: 'block', marginBottom: 6 }}>
               Ім'я{count > 1 ? ` #${i + 1}` : ''}
             </label>
             <input
