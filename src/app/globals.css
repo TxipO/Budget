@@ -172,7 +172,52 @@ img, video { max-width: 100%; height: auto; }
    follow the theme and the brand accent instead of browser blue/white. */
 :root { color-scheme: dark; }
 [data-theme="light"] { color-scheme: light; }
-input[type="checkbox"], input[type="radio"] { accent-color: var(--c-accent-fill); }
+input[type="date"]::-webkit-calendar-picker-indicator { cursor: pointer; opacity: 0.7; }
+input[type="date"]::-webkit-calendar-picker-indicator:hover { opacity: 1; }
+
+/* Checkbox / radio drawn from tokens: Chrome overrides accent-color for contrast
+   and shows a white box on the dark theme. Tick is --c-on-brand, never white. */
+input[type="checkbox"], input[type="radio"] {
+  -webkit-appearance: none;
+  appearance: none;
+  display: inline-grid;
+  place-content: center;
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  background: var(--c-raised);
+  border: 1.5px solid var(--c-border-hi);
+  border-radius: 5px;
+  cursor: pointer;
+  transition: background-color 150ms var(--ease-out), border-color 150ms var(--ease-out);
+}
+input[type="radio"] { border-radius: 50%; }
+input[type="checkbox"]:hover, input[type="radio"]:hover { border-color: var(--c-text-muted); }
+input[type="checkbox"]:checked, input[type="radio"]:checked { background: var(--c-brand); border-color: var(--c-brand); }
+input[type="checkbox"]::before {
+  content: '';
+  width: 10px;
+  height: 10px;
+  background: var(--c-on-brand);
+  clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0, 43% 62%);
+  transform: scale(0);
+  transition: transform 150ms var(--ease-out);
+}
+input[type="radio"]::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--c-on-brand);
+  transform: scale(0);
+  transition: transform 150ms var(--ease-out);
+}
+input[type="checkbox"]:checked::before, input[type="radio"]:checked::before { transform: scale(1); }
+input[type="checkbox"]:disabled, input[type="radio"]:disabled { opacity: 0.45; cursor: not-allowed; }
+@media (prefers-reduced-motion: reduce) {
+  input[type="checkbox"], input[type="radio"], input[type="checkbox"]::before, input[type="radio"]::before { transition: none; }
+}
 
 body {
   background-color: var(--c-bg);

@@ -183,7 +183,7 @@ components:
 
 ### Primary
 - **Sunset Orange** (`{colors.brand-orange}`, `--c-brand`): фон головної кнопки (з майже чорним текстом `{colors.on-brand}`, 6.8:1), фокус-кільце, сяйво героя (`--hero-glow`, 14–16% оранжевого), курсор поля вводу, виділення тексту. Hover — `{colors.brand-orange-hover}`.
-- **Accent Fill** (`{colors.accent-fill}`, hover `{colors.accent-fill-hover}`): суцільна заливка під білим текстом на старіших сторінках, `accent-color` чекбоксів. `#F97316` із білим дає лише 2.8:1, тому білий текст ніколи не кладеться на нього.
+- **Accent Fill** (`{colors.accent-fill}`, hover `{colors.accent-fill-hover}`): суцільна заливка під білим текстом на старіших сторінках. `#F97316` із білим дає лише 2.8:1, тому білий текст ніколи не кладеться на нього.
 - **Accent Hi** (`{colors.accent-hi}`): іконка активного пункту навігації; у світлій темі замінюється на `{colors.accent-text-light-theme}`.
 
 ### Tertiary — семантика
@@ -289,6 +289,9 @@ components:
 
 ### Поля
 `.input-field`: `--c-raised`, межа `--c-border-hi`, радіус 10px; на фокусі межа `#F97316`; на мобільному 16px (проти iOS-зуму).
+
+### Чекбокси
+Глобальний стиль для кожного `input[type=checkbox|radio]` (нативний вигляд вимкнено): 18px, радіус 5px (радіо — коло), фон `--c-raised`, межа 1.5px `--c-border-hi`, на hover межа `--c-text-muted`. Відмічений — заливка й межа `--c-brand`, галочка (радіо — крапка 8px) `--c-on-brand`, не біла. Фокус — загальне кільце `:focus-visible`; disabled — opacity .45. Перехід 150ms `--ease-out`, вимикається під `prefers-reduced-motion`.
 
 ### Рух
 `d-rise` 260ms (затримка `min(i,7)*20ms`), `d-fill` 700ms clip-path, кільце 900ms, CountUp 600ms (ease-out cubic), список транзакцій 450ms; ease `--ease-out: cubic-bezier(0.16, 1, 0.3, 1)`. Під `prefers-reduced-motion` усе вимикається; CountUp показує кінцеве значення, Particles малює один статичний кадр.
