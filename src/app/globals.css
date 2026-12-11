@@ -721,6 +721,7 @@ select.input-field option {
 .d-pend-row .d-tx-main b { font-weight: 600; font-size: 14px; white-space: normal; overflow-wrap: anywhere; }
 .d-pend-row .code { color: var(--c-text-muted); font-weight: 500; font-size: 0.86em; margin-right: 6px; }
 .d-pend-row .d-amt { font-size: 15px; color: var(--c-text-muted); }
+.d-pend-row .d-amt.inc { color: var(--c-pos-text); }
 
 .d-user-toggle { width: 100%; display: flex; align-items: center; gap: 10px; padding: 0; border: 0; background: none; text-align: left; color: var(--c-text); }
 .d-user-toggle h2 { flex: 1; font-size: 18px; font-weight: 700; letter-spacing: -0.01em; }

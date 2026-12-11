@@ -7,7 +7,7 @@ import { useDialogFocus } from './useDialogFocus';
 
 export interface PendingIntent { categoryId: number; scope: 'one' | 'all' }
 export interface PendingHold {
-  id: string; description: string; amount: number; currency: string; userId: number; bank?: 'mono' | 'sparebank';
+  id: string; description: string; amount: number; currency: string; userId: number; bank?: 'mono' | 'sparebank'; credit?: boolean; // credit = incoming (SpareBank only); absent = debit
   canLearn: boolean; intent: PendingIntent | null;
 }
 export interface PendingCat { id: number; name: string; type: string; color: string; icon: string }

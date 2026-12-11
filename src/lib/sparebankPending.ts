@@ -25,6 +25,7 @@ export interface SbPendingItem {
   amount: number;
   currency: string;
   time: number; // unix seconds (date only — midnight UTC), same unit as PendingItem.time
+  credit?: true; // incoming money (salary etc.); absent = a debit. Never gets a category intent.
 }
 
 type Cache = { items: SbPendingItem[]; fetchedAt: number; error?: boolean };
@@ -71,12 +72,15 @@ export async function loadSparebankPending(userId: number, householdId: number, 
       for (let page = 0; page < MAX_PAGES; page++) {
         const res = await getTransactions(accountUid, psu, { dateFrom, continuationKey, transactionStatus: 'PDNG' });
         for (const item of res.transactions ?? []) {
-          // Expenses only; PDNG/HOLD count as pending, anything else (BOOK/CNCL/RJCT/...) is not a reservation.
-          if (item.credit_debit_indicator !== 'DBIT' || (item.status && item.status !== 'PDNG' && item.status !== 'HOLD')) continue;
-          // A move to one of the user's own accounts (e.g. into savings/BSU) is not spending; the booked
-          // ingest files it as a savings deposit. SpareBank often omits creditor_account on PDNG, hence the text.
-          const toAcct = item.creditor_account?.other?.identification ?? item.creditor_account?.iban;
-          if ((toAcct && ownAccounts.has(toAcct)) || /^Overførsel mellom egne konti/i.test((item.remittance_information ?? []).join(' '))) continue;
+          // PDNG/HOLD count as pending, anything else (BOOK/CNCL/RJCT/...) is not a reservation.
+          const credit = item.credit_debit_indicator === 'CRDT';
+          if ((!credit && item.credit_debit_indicator !== 'DBIT') || (item.status && item.status !== 'PDNG' && item.status !== 'HOLD')) continue;
+          // A move to/from one of the user's own accounts (e.g. into savings/BSU) is not spending/income; the booked
+          // ingest files it as a savings deposit. SpareBank often omits the counterparty account on PDNG, hence the text.
+          const peerAcct = credit
+            ? item.debtor_account?.other?.identification ?? item.debtor_account?.iban
+            : item.creditor_account?.other?.identification ?? item.creditor_account?.iban;
+          if ((peerAcct && ownAccounts.has(peerAcct)) || /^Overførsel mellom egne konti/i.test((item.remittance_information ?? []).join(' '))) continue;
           const raw = Number(item.transaction_amount?.amount);
           // Non-NOK or unconvertible: skipped rather than shown with a wrong number.
           if (!Number.isFinite(raw)) complete = false;
@@ -84,12 +88,12 @@ export async function loadSparebankPending(userId: number, householdId: number, 
           const dateStr = item.transaction_date || item.value_date || item.booking_date || new Date().toISOString().slice(0, 10);
           const time = Math.floor(new Date(`${dateStr}T00:00:00Z`).getTime() / 1000);
           if (!Number.isFinite(time)) { complete = false; continue; }
-          const { details } = sbDescription(item, 'expense');
+          const { details } = sbDescription(item, credit ? 'income' : 'expense');
           const amount = roundMoney(Math.abs(raw) * rate);
           const base = createHash('sha1').update(`${accountUid}|${item.entry_reference || item.transaction_id || `${dateStr}|${raw}|${details}`}`).digest('hex').slice(0, 12);
           const n = (seen.get(base) ?? 0) + 1;
           seen.set(base, n);
-          items.push({ id: `sb:${base}${n > 1 ? `-${n}` : ''}`, description: details, amount, currency, time });
+          items.push({ id: `sb:${base}${n > 1 ? `-${n}` : ''}`, description: details, amount, currency, time, ...(credit && { credit: true }) });
         }
         continuationKey = res.continuation_key;
         if (!continuationKey) break;
