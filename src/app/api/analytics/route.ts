@@ -73,7 +73,11 @@ export async function GET(req: NextRequest) {
 
     let biggestExpense: { amount: number; details: string; name: string; date: Date } | null = null;
 
+    // Money put into a savings pot from outside the budget (e.g. BSU opening balance) — counts in the
+    // yearly savings rate only, never in the monthly balance. Downward pool corrections are bookkeeping fixes.
+    let outsideSavings = 0;
     for (const tx of txs) {
+      if (tx.poolCorrection && !tx.isTransfer && !tx.savingsWithdrawal && tx.category.type === 'savings') outsideSavings += tx.amount;
       if (!isBudgetRelevant(tx)) continue;
       const m = tx.date.getUTCMonth();
       const { type, name } = tx.category;
@@ -156,7 +160,7 @@ export async function GET(req: NextRequest) {
 
       // Savings rate
       const totalIncome  = active.reduce((s, m) => s + m.income, 0);
-      const totalSavings = active.reduce((s, m) => s + m.savings, 0);
+      const totalSavings = active.reduce((s, m) => s + m.savings, 0) + outsideSavings;
       if (totalIncome > 0 && totalSavings > 0) {
         const rate = Math.round((totalSavings / totalIncome) * 100);
         insights.push({ text: `Відкладено ${rate}% доходу за рік (${fmt(totalSavings)})`, tone: rate >= 10 ? 'good' : 'info' });
