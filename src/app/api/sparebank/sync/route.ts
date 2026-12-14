@@ -5,6 +5,7 @@ import { EnableBankingError } from '@/lib/enableBanking';
 import { syncSparebankAccount } from '@/lib/sparebankSync';
 import { refreshSparebankBalances } from '@/lib/sparebankBalances';
 import { requireHouseholdId } from '@/lib/household';
+import { runExchangeDetection } from '@/lib/exchange';
 
 // Manual (attended) sync — a real button click in a live browser. The actual
 // pagination/watermark/dedup algorithm lives in lib/sparebankSync.ts, shared
@@ -73,6 +74,7 @@ export async function POST(req: NextRequest) {
     // this an attended (exempt-from-quota) call, and the helper never throws,
     // so a balance hiccup can't turn a good sync into an error response.
     const balances = await refreshSparebankBalances(user.sparebankAccounts, { ipAddress: psuIp, userAgent: psuUserAgent });
+    await runExchangeDetection(householdId);
 
     return NextResponse.json({
       ok: true,

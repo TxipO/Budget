@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { downloadVoice, sendMessage } from '@/lib/telegramBot';
+import { downloadVoice, sendMessage, answerCallbackQuery, editMessageText } from '@/lib/telegramBot';
+import { answerFromTelegram } from '@/lib/exchange';
 import { transcribe } from '@/lib/groq';
 import { getCurrencyInfo } from '@/lib/currencies';
 import { extractWithLLM } from '@/lib/voiceExtract';
@@ -11,6 +12,7 @@ import { safeEqual } from '@/lib/telegramAuth';
 
 interface TelegramUpdate {
   update_id: number;
+  callback_query?: { id: string; from?: { id: number }; data?: string; message?: { message_id: number; text?: string; chat: { id: number } } };
   message?: {
     from?: { id: number };
     voice?: { file_id: string; file_unique_id: string };
@@ -30,6 +32,18 @@ export async function POST(req: NextRequest) {
     }
 
     const update: TelegramUpdate = await req.json();
+
+    // Inline-button answer to an exchange question (lib/exchange.ts). The presser must be a linked user of the
+    // record's own household; any other callback is ignored.
+    const cb = update.callback_query;
+    if (cb) {
+      const outcome = cb.from?.id && cb.data ? await answerFromTelegram(cb.from.id, cb.data) : null;
+      if (outcome) {
+        await answerCallbackQuery(cb.id, outcome);
+        if (cb.message) await editMessageText(cb.message.chat.id, cb.message.message_id, `${cb.message.text ?? ''}\n\n${outcome}`.trim());
+      }
+      return NextResponse.json({ ok: true });
+    }
     const voice = update.message?.voice;
     const senderId = update.message?.from?.id;
     if (!voice || !senderId) return NextResponse.json({ ok: true }); // not a voice message — no-op

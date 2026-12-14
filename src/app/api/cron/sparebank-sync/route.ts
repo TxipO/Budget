@@ -7,6 +7,8 @@ import { refreshSparebankBalances } from '@/lib/sparebankBalances';
 import { refreshStaleMonoBalances } from '@/lib/monoBalance';
 import { syncMonoUsers } from '@/lib/monoSync';
 import { runWeeklyCheckIfDue } from '@/lib/weeklyCheck';
+import { runExchangeDetection } from '@/lib/exchange';
+import { runBalanceDriftIfDue } from '@/lib/balanceDrift';
 
 // Unattended background sync, opt-in per user (User.sbAutoSync) — the cron
 // counterpart to api/sparebank/sync's manual button. No end-user request
@@ -169,6 +171,11 @@ export async function GET(req: NextRequest) {
     console.error('[cron/sparebank-sync] mono sync failed', e);
   }
 
+  // Exchange detection (NOK out of SpareBank, UAH credits in on Monobank): once per household, after BOTH
+  // syncs so the rows of either bank are in. Never throws.
+  const householdIds = (await prisma.household.findMany({ select: { id: true } }).catch(() => [])).map(h => h.id);
+  for (const hid of householdIds) await runExchangeDetection(hid);
+
   // Monobank balances: no bank quota concern (token-based, ~1 req/60s), and
   // independent of SpareBank — a Monobank-only user isn't in the query above.
   // Runs on every authorized fire (GitHub fires up to 4x/day), each user
@@ -189,6 +196,9 @@ export async function GET(req: NextRequest) {
     console.error('[cron/sparebank-sync] weekly check failed', e);
     weekly = { error: true };
   }
+
+  // Accounts vs. the app's free balance, last: it reads this run's fresh balances. Gated to ~1/day inside; never throws.
+  for (const hid of householdIds) await runBalanceDriftIfDue(hid);
 
   return NextResponse.json({ ok: true, results, monoSync, monoBalances, weekly });
 }
