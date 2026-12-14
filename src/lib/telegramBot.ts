@@ -30,14 +30,16 @@ export async function downloadVoice(fileId: string): Promise<Buffer | null> {
 
 // Every send is recorded in NotificationLog (the Bot API can't read back what the bot
 // sent). Logging is best-effort and never throws or delays the result of the send.
-export async function sendMessage(chatId: number, text: string, opts: { kind?: string; householdId?: number } = {}): Promise<void> {
+export type InlineKeyboard = { text: string; callback_data: string }[][];
+
+export async function sendMessage(chatId: number, text: string, opts: { kind?: string; householdId?: number; keyboard?: InlineKeyboard } = {}): Promise<void> {
   let ok = false;
   let error: string | null = null;
   try {
     const res = await fetch(`${botApiBase()}/sendMessage`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: chatId, text }),
+      body: JSON.stringify({ chat_id: chatId, text, ...(opts.keyboard ? { reply_markup: { inline_keyboard: opts.keyboard } } : {}) }),
     });
     ok = res.ok;
     if (!ok) error = `${res.status} ${await res.text().catch(() => '')}`;
@@ -57,7 +59,21 @@ export async function sendMessage(chatId: number, text: string, opts: { kind?: s
 // Background alerts (cron, balance refresh) have no single "owner" to message:
 // the connection's own user may have no Telegram linked while a household-mate
 // does. Sends to every linked user of the household, deduped by chat id.
-export async function notifyHousehold(householdId: number, text: string): Promise<void> {
+export async function notifyHousehold(householdId: number, text: string, keyboard?: InlineKeyboard): Promise<void> {
   const users = await prisma.user.findMany({ where: { householdId, telegramId: { not: null } }, select: { telegramId: true } });
-  for (const id of new Set(users.map(u => Number(u.telegramId)))) await sendMessage(id, text, { kind: 'alert', householdId });
+  for (const id of new Set(users.map(u => Number(u.telegramId)))) await sendMessage(id, text, { kind: 'alert', householdId, keyboard });
 }
+
+// Callback-button answers: both are best-effort (a failed edit must never fail the webhook).
+async function botCall(method: string, body: Record<string, unknown>): Promise<void> {
+  try {
+    await fetch(`${botApiBase()}/${method}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  } catch (e) {
+    console.error('[telegramBot]', method, 'failed', e instanceof Error ? e.message.split(process.env.TELEGRAM_BOT_TOKEN ?? '\0').join('***') : e);
+  }
+}
+
+export const answerCallbackQuery = (id: string, text?: string) => botCall('answerCallbackQuery', { callback_query_id: id, ...(text ? { text } : {}) });
+
+// Replaces the message text and, by omitting reply_markup, removes its buttons.
+export const editMessageText = (chatId: number, messageId: number, text: string) => botCall('editMessageText', { chat_id: chatId, message_id: messageId, text });

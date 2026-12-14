@@ -11,6 +11,7 @@ import PendingEditSheet, { type PendingHold, type PendingCat, type PendingIntent
 import CategoryIcon from '@/components/CategoryIcon';
 import CountUp from '@/components/CountUp';
 import TravelModeCard from '@/components/TravelModeCard';
+import ExchangeCard, { EXCHANGE_REFRESH } from '@/components/ExchangeCard';
 import { useDashboardPrefs } from '@/lib/dashboardPrefs';
 import { toast } from '@/lib/toast';
 
@@ -483,6 +484,7 @@ export default function Dashboard() {
     loadStats();
     loadBankStatus();
     loadPending();
+    window.dispatchEvent(new Event(EXCHANGE_REFRESH)); // the sync may have produced an exchange question
   }
 
   function loadStats() {
@@ -833,6 +835,8 @@ export default function Dashboard() {
                   </div>
                 </>
               )}
+              {/* Exchange questions (NOK out, many UAH P2P credits in): right under the figures, where they get seen. */}
+              <ExchangeCard part="ask" onChanged={loadStats} />
             </div>
 
             {/* Right: where the money went + how each category stands against its plan. */}
@@ -947,6 +951,9 @@ export default function Dashboard() {
               )}
             </section>
           )}
+
+          {/* «Чекаю переказ» line + entry button (the questions themselves sit under the stat tiles). */}
+          <ExchangeCard part="expect" onChanged={loadStats} />
 
           {/* Pending bank holds (debits and incoming) — counted only in the displayed
               free balance (pendingNet), not in stored totals. Sits below everything

@@ -31,7 +31,8 @@ import { prisma } from '@/lib/prisma';
 //      relate them. Instead a sender counts as the user's own once ANY of
 //      this user's MCC-6012 mono rows from that exact sender is already an
 //      isTransfer row (a prior matched pair or a hand flag) — see
-//      ownMonoSenders. The very first top-up of a brand-new user therefore
+//      ownMonoSenders (rows already in the 'transfer' category are ignored: confirmed exchange rows are strangers).
+//      The very first top-up of a brand-new user therefore
 //      needs a keyword or a hand flag; every later one matches by itself.
 // 2. Amount + date alignment on the OTHER bank source, opposite direction,
 //    same user, isTransfer:false, never a hand-edited ('manual') row — see
@@ -76,7 +77,7 @@ const normSender = (s: string | null | undefined) => (s ?? '').trim().toLowerCas
 // can never vouch for itself.
 async function ownMonoSenders(userId: number): Promise<Set<string>> {
   const rows = await prisma.transaction.findMany({
-    where: { userId, source: 'mono', monoMcc: 6012, isTransfer: true, monoMerchant: { not: null } },
+    where: { userId, source: 'mono', monoMcc: 6012, isTransfer: true, monoMerchant: { not: null }, category: { type: { not: 'transfer' } } },
     select: { monoMerchant: true },
   });
   return new Set(rows.map(r => normSender(r.monoMerchant)));

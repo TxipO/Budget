@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { ingestStatementItem, MonoStatementItem } from '@/lib/monoIngest';
+import { runExchangeDetection } from '@/lib/exchange';
 
 export async function GET() {
   // Monobank sends a GET to this URL to verify it's alive before accepting a
@@ -26,7 +27,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ sec
     // so a push from another account must not land as a row (null = not chosen yet: keep old behaviour).
     if (user.monoAccountId && body.data?.account !== user.monoAccountId) return NextResponse.json({ ok: true });
 
-    await ingestStatementItem(user.id, user.householdId, item);
+    if (await ingestStatementItem(user.id, user.householdId, item) === 'created') await runExchangeDetection(user.householdId); // never throws
 
     return NextResponse.json({ ok: true });
   } catch (e) {
