@@ -73,6 +73,9 @@ export default function AnalyticsPage() {
   const totalExpenses = data.reduce((s, d) => s + d.expenses, 0);
   const totalSavings  = data.reduce((s, d) => s + d.savings, 0);
   const totalBalance  = totalIncome - totalExpenses - totalSavings;
+  // The card shows what sits in the pots (sum of the pool rows under it), not the year's flow:
+  // the flow skips pool corrections (e.g. BSU's opening balance), so it disagreed with the rows.
+  const savedNow = savingsByCategory.reduce((s, c) => s + c.balance, 0);
 
   const cards = [
     { label: 'Всього дохід',      value: totalIncome,   tone: 'gr', icon: TrendingUp,   signed: false },
@@ -84,7 +87,7 @@ export default function AnalyticsPage() {
     // which used to show a real net withdrawal/deficit as a plain
     // positive number. Found live 2026-09-07 on the dashboard's own
     // matching card, which had the same bug.
-    { label: 'Всього збереження', value: totalSavings,  tone: 'am', icon: PiggyBank,    signed: true },
+    { label: 'Всього збереження', value: savedNow,  tone: 'am', icon: PiggyBank,    signed: true },
     // Same number and name as Головна's "Вільний залишок" card, same
     // semantic colour (green >= 0, red < 0) — it used to be orange here.
     { label: 'Вільний залишок',   value: totalBalance,  tone: totalBalance >= 0 ? 'gr' : 'rd', icon: Wallet, signed: true },
@@ -118,8 +121,7 @@ export default function AnalyticsPage() {
               </b>
             </div>
             {/* Per-pool chips, savings card only — "Всього збереження" above
-                is a within-year FLOW (deposits minus withdrawals); this is
-                each pool's actual standing balance as of the end of the
+                is their sum; this is each pool's actual standing balance as of the end of the
                 selected year, the answer to "скільки лежить у подушці,
                 скільки в Dual Invest" (asked live 2026-09-18, previously
                 answerable only via a direct DB query — nowhere in the UI).

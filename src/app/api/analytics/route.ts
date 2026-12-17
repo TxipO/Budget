@@ -156,7 +156,10 @@ export async function GET(req: NextRequest) {
 
       // What actually sits in savings now (sum of the pots' balances at the year's end)
       const totalSaved = savingsByCategory.reduce((s, c) => s + c.balance, 0);
-      if (totalSaved > 0) insights.push({ text: `${year >= nowYear ? 'Зараз у заощадженнях' : `У заощадженнях на кінець ${year}`}: ${fmt(totalSaved)}`, tone: 'good' });
+      // ...and that as a share of the year's whole household income
+      const yearIncome = months.reduce((s, m) => s + m.income, 0);
+      const pct = yearIncome > 0 ? ` (${Math.round((totalSaved / yearIncome) * 100)}% річного доходу)` : '';
+      if (totalSaved > 0) insights.push({ text: `${year >= nowYear ? 'Зараз у заощадженнях' : `У заощадженнях на кінець ${year}`}: ${fmt(totalSaved)}${pct}`, tone: 'good' });
     }
 
     return NextResponse.json({ months, insights, savingsByCategory: savingsWithBank });
