@@ -33,8 +33,13 @@ export async function POST(req: NextRequest) {
 
     await prisma.user.update({
       where: { id: Number(userId) },
-      data: { monoTokenEnc: null, monoWebhookSecret: null, monoAccountId: null, monoClientId: null },
+      data: {
+        monoTokenEnc: null, monoWebhookSecret: null, monoAccountId: null, monoClientId: null,
+        monoLastSyncError: null, monoSyncFailCount: 0,
+        monoBalanceAmount: null, monoBalanceCurrency: null, monoBalanceFetchedAt: null,
+      },
     });
+    await prisma.appSetting.deleteMany({ where: { key: { in: [`monoPending:${Number(userId)}`, `monoAccountMissing:${Number(userId)}`, `monoClientInfo:${Number(userId)}`] } } });
 
     return NextResponse.json({ ok: true });
   } catch (e) {

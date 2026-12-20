@@ -53,6 +53,7 @@ export async function POST(req: NextRequest) {
     // to name every account's own watermark, so it's reported per-account
     // and the client only offers undo when exactly one account was synced.
     const perAccount: Array<{ accountId: number; created: number; previousSyncedAt: string | null }> = [];
+    let warning: string | undefined;
 
     for (const account of user.sparebankAccounts) {
       try {
@@ -65,8 +66,14 @@ export async function POST(req: NextRequest) {
         checked += result.checked;
         perAccount.push({ accountId: account.id, created: result.createdIds.length, previousSyncedAt: result.previousSyncedAt?.toISOString() ?? null });
       } catch (e) {
-        if (e instanceof EnableBankingError) return NextResponse.json({ error: e.message }, { status: e.status === 429 ? 429 : 400 });
-        throw e;
+        if (perAccount.length === 0) {
+          if (e instanceof EnableBankingError) return NextResponse.json({ error: e.message }, { status: e.status === 429 ? 429 : 400 });
+          throw e;
+        }
+        // Earlier accounts already committed rows: keep them (and the balance/exchange steps) instead of failing the whole call.
+        if (e instanceof EnableBankingError) warning = e.message;
+        else { console.error('[sparebank/sync POST] partial', e); warning = 'Не вдалося синхронізувати один із рахунків'; }
+        break;
       }
     }
 
@@ -92,6 +99,7 @@ export async function POST(req: NextRequest) {
       skippedError,
       checked,
       balances,
+      ...(warning && { warning }),
     });
   } catch (e) {
     console.error('[sparebank/sync POST]', e);

@@ -44,6 +44,11 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     const total = await prisma.user.count({ where: { householdId } });
     if (total <= 1) return badRequest('Має залишитися хоча б один користувач');
 
+    // SparebankAccount.userId is Restrict, and those rows must stay (their ids are part of the dedup keys).
+    if (await prisma.sparebankAccount.count({ where: { userId: id } }) > 0) {
+      return badRequest('До цього користувача прив’язані рахунки SpareBank 1, тому його не можна видалити — але можна перейменувати');
+    }
+
     // Transaction.userId is optional with an implicit SetNull on delete —
     // their transaction history survives, just becomes unassigned to a
     // specific person.

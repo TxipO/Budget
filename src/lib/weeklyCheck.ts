@@ -2,6 +2,7 @@ import { prisma } from '@/lib/prisma';
 import { notifyHousehold } from '@/lib/telegramBot';
 import { llmTierStatus } from '@/lib/llmStatus';
 import { poolBalance } from '@/lib/savingsBreakdown';
+import { getCurrencyInfo } from '@/lib/currencies';
 
 // Server-side weekly health check, fired from the cron route (GitHub Actions ~2x/day).
 // It used to live only in scripts/weekly-check.mjs on the laptop (Task Scheduler);
@@ -61,7 +62,8 @@ async function collectProblems(householdIds?: number[]): Promise<Map<number, str
         select: { categoryId: true, amount: true, savingsWithdrawal: true, isTransfer: true, category: { select: { name: true, color: true, icon: true, type: true } } },
       });
       const app = poolBalance(rows), diff = r2(bank - app);
-      if (Math.abs(diff) > 1) add(group[0].user.householdId, `Подушка «${group.map(a => a.label).join(' + ')}»: в обліку ${app} kr, у банку ${bank} kr, різниця ${diff} kr (баланс банку на ${dm(fetchedAt)}). Перевір перекази між рахунками; нагадуватиму щотижня, поки не виправлено.`);
+      const sfx = getCurrencyInfo(group[0].user.household?.currency).suffix;
+      if (Math.abs(diff) > 1) add(group[0].user.householdId, `Подушка «${group.map(a => a.label).join(' + ')}»: в обліку ${app} ${sfx}, у банку ${bank} ${sfx}, різниця ${diff} ${sfx} (баланс банку на ${dm(fetchedAt)}). Перевір перекази між рахунками; нагадуватиму щотижня, поки не виправлено.`);
     }
   });
 

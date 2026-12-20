@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { requireHouseholdId } from '@/lib/household';
 import { savingsAmount, isBudgetRelevant, isCurrentMonth, comparableCutoffDay } from '@/lib/budgetRules';
 import { computeSavingsByCategory } from '@/lib/savingsBreakdown';
+import { formatMoney } from '@/lib/currencies';
 
 const MONTHS_UA = ['Січень','Лютий','Березень','Квітень','Травень','Червень','Липень','Серпень','Вересень','Жовтень','Листопад','Грудень'];
 const MONTHS_UA_LOC = ['січні','лютому','березні','квітні','травні','червні','липні','серпні','вересні','жовтні','листопаді','грудні'];
@@ -98,7 +99,9 @@ export async function GET(req: NextRequest) {
     const insights: Insight[] = [];
     const now = new Date();
     const inProgressIdx = year === now.getUTCFullYear() ? now.getUTCMonth() : -1;
-    const fmt = (n: number) => new Intl.NumberFormat('nb-NO', { maximumFractionDigits: 0 }).format(Math.round(n)) + ' kr';
+    const ccy = (await prisma.household.findUnique({ where: { id: householdId }, select: { currency: true } }))?.currency;
+    // formatMoney drops the sign, so a negative (e.g. a refund-heavy top category) keeps its minus here.
+    const fmt = (n: number) => (Math.round(n) < 0 ? '-' : '') + formatMoney(n, ccy ?? undefined);
     const active = months.map((m, i) => ({ ...m, i })).filter(m => m.income > 0 || m.expenses > 0 || m.savings > 0);
 
     if (active.length > 0) {

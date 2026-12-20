@@ -285,14 +285,16 @@ export default function Dashboard() {
   const [year,     setYear]     = useState(now.getUTCFullYear());
   const [month,    setMonth]    = useState(now.getUTCMonth() + 1);
   const [period,   setPeriod]   = useState<Period>('month');
+  // The quarter pill shows a calendar quarter, so the window ends on its last month; `month` itself stays for switching back.
+  const effMonth = period === 'quarter' ? Math.ceil(month / 3) * 3 : month;
   const [stats,    setStats]    = useState<Stats | null>(null);
   const [loading,  setLoading]  = useState(true);
   const [loadError, setLoadError] = useState(false);
   // Only the newest loadStats response may land; paramsRef lets callers that
   // outlive a render (sync, undo toast) still fetch the CURRENT period.
   const statsSeq = useRef(0);
-  const paramsRef = useRef({ period: 'month' as Period, year, month });
-  paramsRef.current = { period, year, month };
+  const paramsRef = useRef({ period: 'month' as Period, year, month: effMonth });
+  paramsRef.current = { period, year, month: effMonth };
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<Tx | null>(null);
   // Collapsed by default — one of 6+ simultaneous dashboard blocks (critique
@@ -303,7 +305,7 @@ export default function Dashboard() {
   const [pendingCats, setPendingCats] = useState<PendingCat[]>([]);
   const [editingHold, setEditingHold] = useState<PendingHold | null>(null);
   // Pending holds are "now" money: they belong only to a period that ends now, not to a past month/year.
-  const atNow = period === 'all' || !!planMonths(period, year, month)?.some(w => w.y === now.getUTCFullYear() && w.m === now.getUTCMonth() + 1);
+  const atNow = period === 'all' || !!planMonths(period, year, effMonth)?.some(w => w.y === now.getUTCFullYear() && w.m === now.getUTCMonth() + 1);
   // Incoming Monobank holds are mostly person-to-person transfers (e.g. the 2026-12-11 BSU compensation): shown, not counted.
   const pendingNet = atNow ? pending.reduce((s, p) => s + (p.credit ? (p.bank === 'mono' ? 0 : p.amount) : -p.amount), 0) : 0;
 
@@ -440,6 +442,7 @@ export default function Dashboard() {
         const res = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ userId: c.userId }) });
         const data = await res.json().catch(() => null);
         if (!res.ok) { errors.push(`${c.name} (${c.bankLabel}): ${data?.error || 'помилка'}`); continue; }
+        if (data.warning) errors.push(`${c.name} (${c.bankLabel}): ${data.warning}`);
         if (c.bank === 'mono') {
           monoTotalCreated += data.created ?? 0;
           if (data.created > 0) anyCreated = true;
@@ -504,16 +507,16 @@ export default function Dashboard() {
       });
   }
 
-  useEffect(() => { loadStats(); }, [year, month, period]);
+  useEffect(() => { loadStats(); }, [year, effMonth, period]);
 
   // Plans for the months the period covers. Same source as the planning page
   // (/api/plans?year=…, one request per calendar year touched, cached for the
   // life of the page); the per-category sum over the range is the "plan".
   const planCache = useRef<Record<number, Promise<PlanRow[]>>>({});
-  const planKey = `${period}|${year}|${month}`;
+  const planKey = `${period}|${year}|${effMonth}`;
   const [planState, setPlanState] = useState<{ key: string; rows: PlanRow[] | 'error' | null }>({ key: '', rows: null });
   useEffect(() => {
-    const months = planMonths(period, year, month);
+    const months = planMonths(period, year, effMonth);
     if (!months) { setPlanState({ key: planKey, rows: [] }); return; }
     setPlanState({ key: planKey, rows: null });
     let cancelled = false;
@@ -557,7 +560,7 @@ export default function Dashboard() {
 
   function periodLabel() {
     if (period === 'month')   return `${MONTH_NAMES[month - 1]} ${year}`;
-    if (period === 'quarter') return `Квартал · ${MONTH_NAMES[month - 1]} ${year}`;
+    if (period === 'quarter') return `${effMonth / 3} квартал ${year}`;
     if (period === '6m')      return `6 міс. · до ${MONTH_NAMES[month - 1]} ${year}`;
     if (period === 'year')    return `Рік ${year}`;
     return 'Весь час';

@@ -4,6 +4,7 @@
 // decision path, and asserts every row is restored. Re-runnable: the trip is always deleted.
 // Side effect left behind on purpose: the 5 protected categories keep lockedFromModes=true.
 import assert from 'node:assert';
+import { existsSync, readFileSync } from 'node:fs';
 import { NextRequest } from 'next/server';
 import { prisma } from '../src/lib/prisma';
 import { travelOverride, findActiveTripFor } from '../src/lib/travelMode';
@@ -13,6 +14,13 @@ import * as previewRoute from '../src/app/api/trips/[id]/preview/route';
 import * as applyRoute from '../src/app/api/trips/[id]/apply/route';
 import { ingestStatementItem } from '../src/lib/monoIngest';
 import { ingestTransaction } from '../src/lib/sparebankIngest';
+
+// Refuse to touch a non-local DB (.env points at production). A shell DATABASE_URL wins, as with Prisma;
+// otherwise every file Prisma reads (prisma/.env, .env) must be local. Imports above only build the client, no query.
+const envFileUrl = (f: string) => existsSync(f) ? readFileSync(f, 'utf8').match(/^\s*DATABASE_URL\s*=\s*["']?([^"'\r\n]+)/m)?.[1] : undefined;
+const dbUrls = process.env.DATABASE_URL ? [process.env.DATABASE_URL] : ['prisma/.env', '.env'].map(envFileUrl).filter((u): u is string => !!u);
+const isLocal = (u: string) => { try { return ['localhost', '127.0.0.1'].includes(new URL(u).hostname); } catch { return false; } };
+if (dbUrls.length === 0 || !dbUrls.every(isLocal)) throw new Error('check-travel-mode must run against a local DB (DATABASE_URL host localhost/127.0.0.1); refusing to run');
 
 const HOUSEHOLD = 1;
 const LOCKED = ['Медицина', 'Підписки', 'Комунальні', 'Оренда', 'Кредит'];

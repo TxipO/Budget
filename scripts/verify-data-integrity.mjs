@@ -5,6 +5,7 @@
 // bottom, stop at the first FAIL and fix before trusting later steps (later
 // steps sometimes assume earlier ones passed).
 import { PrismaClient } from '@prisma/client';
+import { findSuspectPairs } from './sbTransferPairs.mjs';
 
 const prisma = new PrismaClient();
 let failCount = 0;
@@ -113,18 +114,11 @@ async function main() {
   // still isTransfer:false. A clean run should find 0 — any hit here is a
   // live instance of that bug (or a new variant of it) sitting undetected
   // right now, not a historical record.
+  // Rows whose real mirror leg is already a flagged transfer are dropped first (2026-12: a 950 CRDT with its
+  // flagged mirror was paired with an unrelated 950 card payment) — see sbTransferPairs.mjs.
   const sbTxs = txs.filter(t => t.source === 'sparebank' && !t.isTransfer && t.userId !== null);
-  const sbSuspects = [];
-  for (let i = 0; i < sbTxs.length; i++) {
-    for (let j = i + 1; j < sbTxs.length; j++) {
-      const a = sbTxs[i], b = sbTxs[j];
-      if (a.userId !== b.userId || a.amount !== b.amount) continue;
-      if (Math.abs(a.date.getTime() - b.date.getTime()) > 3 * 24 * 3600 * 1000) continue;
-      const aDir = a.sbTransactionId?.split('|')[2];
-      const bDir = b.sbTransactionId?.split('|')[2];
-      if (aDir && bDir && aDir !== bDir) sbSuspects.push([a, b]);
-    }
-  }
+  const sbFlagged = txs.filter(t => t.source === 'sparebank' && t.isTransfer && t.userId !== null);
+  const sbSuspects = findSuspectPairs(sbTxs, sbFlagged);
   if (sbSuspects.length) {
     fail(`${sbSuspects.length} pair(s) of SpareBank transactions look like an undetected same-person internal transfer:`);
     for (const [a, b] of sbSuspects) {

@@ -123,7 +123,7 @@ export default function ExchangeCard({ onChanged, part }: { onChanged: () => voi
       {part === 'expect' && (form ? (
         <form
           className="d-card" aria-label="Чекаю переказ"
-          onSubmit={e => { e.preventDefault(); act('new', { action: 'expect', amount: form.amount.replace(',', '.'), until: form.until }, () => { setForm(null); toast('Чекаю переказ: надходження підуть у перекази'); }); }}
+          onSubmit={e => { e.preventDefault(); act('new', { action: 'expect', amount: form.amount.replace(/[\s\u00a0]+/g, '').replace(',', '.'), until: form.until }, () => { setForm(null); toast('Чекаю переказ: надходження підуть у перекази'); }); }}
           style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
         >
           <p className="d-note">Надходження P2P «Від: …» з Monobank до обраної дати стануть переказом, а не доходом, доки сума не набереться.</p>
