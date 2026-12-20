@@ -5,6 +5,7 @@ import { badRequest, isPositiveInt, isValidDate } from '@/lib/validate';
 import { encrypt } from '@/lib/crypto';
 import { getClientInfo, setWebhook, getStatement, getAppOrigin, findMonoClientConflict, pickMonoAccount, MonobankError } from '@/lib/monobank';
 import { ingestStatementItem, MonoStatementItem } from '@/lib/monoIngest';
+import { refreshMonoBalance } from '@/lib/monoBalance';
 import { requireHouseholdId } from '@/lib/household';
 
 export async function POST(req: NextRequest) {
@@ -82,10 +83,13 @@ export async function POST(req: NextRequest) {
         monoWebhookSecret: webhookSecret,
         monoAccountId: account.id,
         monoClientId: clientInfo.clientId || null,
+        monoLastSyncError: null, monoSyncFailCount: 0,
+        monoBalanceAmount: null, monoBalanceCurrency: null, monoBalanceFetchedAt: null,
       },
     });
-    // New token: a client-info snapshot cached for the old one would be wrong.
-    await prisma.appSetting.deleteMany({ where: { key: `monoClientInfo:${Number(userId)}` } });
+    // New token: caches/markers of the old connection (client-info snapshot, pending holds, "card missing" dedup) would be wrong.
+    await prisma.appSetting.deleteMany({ where: { key: { in: [`monoPending:${Number(userId)}`, `monoAccountMissing:${Number(userId)}`, `monoClientInfo:${Number(userId)}`] } } });
+    await refreshMonoBalance(Number(userId), clientInfo); // reuses the client-info just fetched (1/60s limit); never throws
 
     // A chosen start date means the user wants that history pulled in NOW,
     // not after a separate manual "Синхронізувати" click. The connection

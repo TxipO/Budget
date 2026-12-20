@@ -316,9 +316,10 @@ export default function SettingsPage() {
         // distinct message so "0 нових" doesn't read as "sync found
         // nothing to do" when it actually fixed something.
         toast(`Уточнено транзакцій: ${data.reconciled}`);
-      } else {
+      } else if (!data.warning) {
         toast('Нових транзакцій немає');
       }
+      if (data.warning) toast(data.warning, 'error');
       loadSbStatus();
     } catch {
       toast('Помилка з’єднання', 'error');

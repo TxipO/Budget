@@ -162,7 +162,7 @@ export async function POST(req: NextRequest) {
       throw e;
     }
 
-    await sendMessage(senderId, `Записано: ${created.amount} — ${category?.name ?? '?'} (${user.name})`);
+    await sendMessage(senderId, `Записано: ${created.amount} ${currencyInfo.suffix} — ${category?.name ?? '?'} (${user.name})`);
     return NextResponse.json({ ok: true });
   } catch (e) {
     console.error('[webhooks/telegram POST]', e);
