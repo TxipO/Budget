@@ -10,22 +10,35 @@ import { requireHouseholdId } from '@/lib/household';
 // BankID — not a fetch call from our own frontend. Errors here can't return
 // JSON to a caller that's expecting it; they redirect back to Settings with
 // a query param the UI reads instead.
-function toSettings(status: 'connected' | 'error', created?: number): NextResponse {
+// `reason` names which step failed so Settings can say it, instead of one
+// generic "не вдалося" for every cause (2026-12-21: a failed connect for the
+// second household member was undiagnosable from the UI).
+type FailReason = 'bank' | 'params' | 'state' | 'session' | 'user' | 'exchange' | 'no_accounts' | 'internal';
+function toSettings(status: 'connected' | 'error', created?: number, reason?: FailReason): NextResponse {
   const createdQs = created !== undefined ? `&created=${created}` : '';
-  return NextResponse.redirect(`${getAppOrigin()}/settings?sparebank=${status}${createdQs}`);
+  const reasonQs = reason ? `&reason=${reason}` : '';
+  if (reason) console.error('[sparebank/callback] failed:', reason);
+  return NextResponse.redirect(`${getAppOrigin()}/settings?sparebank=${status}${createdQs}${reasonQs}`);
 }
 
 export async function GET(req: NextRequest) {
   try {
+    // The bank / Enable Banking redirects back with ?error=... when the
+    // consent was cancelled or refused (instead of a code).
+    const bankError = req.nextUrl.searchParams.get('error');
+    if (bankError) {
+      console.error('[sparebank/callback] bank returned error', bankError, (req.nextUrl.searchParams.get('error_description') ?? '').slice(0, 200));
+      return toSettings('error', undefined, 'bank');
+    }
     const code = req.nextUrl.searchParams.get('code');
     const state = req.nextUrl.searchParams.get('state');
-    if (!code || !state) return toSettings('error');
+    if (!code || !state) return toSettings('error', undefined, 'params');
 
     const authSecret = process.env.AUTH_SECRET;
-    if (!authSecret) return toSettings('error');
+    if (!authSecret) return toSettings('error', undefined, 'internal');
 
     const claimed = verifyConnectState(authSecret, state);
-    if (!claimed) return toSettings('error');
+    if (!claimed) return toSettings('error', undefined, 'state');
 
     // Cross-check against the actual session cookie still attached to this
     // browser (SameSite=Lax survives the bank's top-level redirect) — the
@@ -33,10 +46,10 @@ export async function GET(req: NextRequest) {
     // the SAME session is the one completing it, not a replayed/leaked state
     // value used from a different browser.
     const cookieHouseholdId = await requireHouseholdId(req);
-    if (!cookieHouseholdId || String(cookieHouseholdId) !== claimed.householdId) return toSettings('error');
+    if (!cookieHouseholdId || String(cookieHouseholdId) !== claimed.householdId) return toSettings('error', undefined, 'session');
 
     const user = await prisma.user.findUnique({ where: { id: Number(claimed.userId) }, select: { id: true, householdId: true } });
-    if (!user || !user.householdId || user.householdId !== cookieHouseholdId) return toSettings('error');
+    if (!user || !user.householdId || user.householdId !== cookieHouseholdId) return toSettings('error', undefined, 'user');
     const householdId = user.householdId;
 
     let session;
@@ -44,7 +57,7 @@ export async function GET(req: NextRequest) {
       session = await exchangeCode(code);
     } catch (e) {
       console.error('[sparebank/callback] exchangeCode failed', e instanceof EnableBankingError ? e.message : e);
-      return toSettings('error');
+      return toSettings('error', undefined, 'exchange');
     }
 
     // One consent can cover MULTIPLE real accounts (confirmed live
@@ -53,7 +66,9 @@ export async function GET(req: NextRequest) {
     // SparebankAccount's own comment. An earlier version only ever looked
     // at accounts[0], so any additional account was silently invisible.
     const discovered = session.accounts?.filter(a => a.uid) ?? [];
-    if (discovered.length === 0) return toSettings('error');
+    // Seen when the Enable Banking app is in restricted mode and this person's
+    // accounts were never linked to it in the Enable Banking Control Panel.
+    if (discovered.length === 0) return toSettings('error', undefined, 'no_accounts');
 
     const validUntil = session.access?.valid_until ? new Date(session.access.valid_until) : null;
     await prisma.user.update({
@@ -183,6 +198,6 @@ export async function GET(req: NextRequest) {
     return toSettings('connected');
   } catch (e) {
     console.error('[sparebank/callback GET]', e);
-    return toSettings('error');
+    return toSettings('error', undefined, 'internal');
   }
 }
