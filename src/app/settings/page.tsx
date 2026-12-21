@@ -494,8 +494,11 @@ export default function SettingsPage() {
         no_accounts: 'банк не віддав жодного рахунку — ймовірно, ваші рахунки не додані до застосунку в Enable Banking Control Panel',
         internal: 'внутрішня помилка сервера',
       };
-      const reason = why[params.get('reason') ?? ''];
-      toast(reason ? `Не вдалося підключити SpareBank 1: ${reason}` : 'Не вдалося підключити SpareBank 1', 'error', undefined, 12000);
+      const code = params.get('reason') ?? '';
+      const reason = why[code];
+      // no_accounts: the fix is linking the accounts in Enable Banking's Control Panel (BankID there), so offer it directly.
+      const action = code === 'no_accounts' ? { label: 'Відкрити Enable Banking', onClick: () => window.open('https://enablebanking.com/cp/', '_blank', 'noopener') } : undefined;
+      toast(reason ? `Не вдалося підключити SpareBank 1: ${reason}` : 'Не вдалося підключити SpareBank 1', 'error', action, 12000);
     }
     if (sbResult) {
       params.delete('sparebank');
