@@ -119,7 +119,9 @@ export interface StartAuthResult {
 // GET /aspsps — its `required_psu_headers` lists "psu-ip-address"); pass the
 // caller's real request IP, not a placeholder.
 export async function startAuth(aspspName: string, country: string, redirectUrl: string, state: string, psuIpAddress: string): Promise<StartAuthResult> {
-  const validUntil = new Date(Date.now() + 90 * 24 * 3600 * 1000).toISOString(); // 90 days — conservative; this ASPSP allows up to 180
+  // 179 days: this ASPSP allows up to 180 (one day of margin), so a reconnect
+  // with BankID is needed about twice a year instead of four times.
+  const validUntil = new Date(Date.now() + 179 * 24 * 3600 * 1000).toISOString();
   return call('/auth', {
     method: 'POST',
     headers: { 'psu-ip-address': psuIpAddress },
