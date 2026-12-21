@@ -341,31 +341,80 @@ export async function ingestStatementItem(userId: number, householdId: number, i
     },
   });
 
-  let createdId: number;
+  // All-or-nothing: a retry sees a stored main row as a duplicate and would never repair a missing partner leg or fee.
   try {
-    createdId = (await prisma.transaction.create({
-      data: {
-        householdId,
-        date,
-        categoryId,
-        categorySource,
-        ...(trip ? { tripId: trip.tripId, tripPrevCategoryId: trip.prevCategoryId, tripPrevCategorySource: trip.prevSource } : {}),
-        amount,
-        details: item.description || '',
-        userId,
-        source: 'mono',
-        possibleDuplicateOf: possibleDup?.id ?? null,
-        monoStatementId: item.id,
-        monoMerchant: item.description || null,
-        monoMcc: item.mcc ?? null,
-        monoAmountOriginal: amountOriginal,
-        monoCurrency: MONO_CCY_NAMES[item.currencyCode] ?? String(item.currencyCode),
-        fxRate,
-        savingsWithdrawal,
-        isTransfer,
-      },
-      select: { id: true },
-    })).id;
+    await prisma.$transaction(async tx => {
+      const createdId = (await tx.transaction.create({
+        data: {
+          householdId,
+          date,
+          categoryId,
+          categorySource,
+          ...(trip ? { tripId: trip.tripId, tripPrevCategoryId: trip.prevCategoryId, tripPrevCategorySource: trip.prevSource } : {}),
+          amount,
+          details: item.description || '',
+          userId,
+          source: 'mono',
+          possibleDuplicateOf: possibleDup?.id ?? null,
+          monoStatementId: item.id,
+          monoMerchant: item.description || null,
+          monoMcc: item.mcc ?? null,
+          monoAmountOriginal: amountOriginal,
+          monoCurrency: MONO_CCY_NAMES[item.currencyCode] ?? String(item.currencyCode),
+          fxRate,
+          savingsWithdrawal,
+          isTransfer,
+        },
+        select: { id: true },
+      })).id;
+
+      // Only an intent whose category was usable is consumed; a rejected one (category
+      // deactivated / wrong type) is left to expire instead of being silently lost.
+      if (intent && intentCat) await tx.pendingCategoryIntent.deleteMany({ where: { id: intent.id } });
+
+      // The matched OTHER half of a same-bank transfer was recorded earlier
+      // under whatever category it originally guessed (it had no way to know
+      // about this side yet) — retroactively reclassify it now too, or only the
+      // later-arriving side would ever get excluded from budget totals.
+      if (matchedTransferId) {
+        // updateMany + NOT_MANUAL: the matcher already skips hand-edited legs;
+        // the guard also covers an edit landing between the match and this write.
+        await tx.transaction.updateMany({
+          where: { id: matchedTransferId, AND: [NOT_MANUAL] },
+          data: { categoryId, categorySource, isTransfer: true },
+        });
+      }
+      // Reversal ingested after its purchase: the purchase is excluded too.
+      if (reversalOriginal) {
+        await tx.transaction.updateMany({ where: { id: reversalOriginal.id, AND: [NOT_MANUAL] }, data: { isTransfer: true } });
+      }
+      // Purchase ingested after its reversal: the reversal is excluded and takes
+      // the purchase's category.
+      if (pairedReversalId) {
+        await tx.transaction.updateMany({
+          where: { id: pairedReversalId, AND: [NOT_MANUAL] },
+          data: { categoryId, categorySource: 'reversal', isTransfer: true },
+        });
+      }
+      // Account migration: an opposite leg stored before this rule existed (or counted by
+      // an older ingest) is excluded too. Same user + same day only.
+      if (migration) {
+        await tx.transaction.updateMany({
+          where: { userId, source: 'mono', isTransfer: false, date, id: { not: createdId }, monoMerchant: { contains: 'в рамках міграції рахунку', mode: 'insensitive' as const }, AND: [NOT_MANUAL] },
+          data: { categoryId, isTransfer: true },
+        });
+      }
+      // Cross-bank match: only flip isTransfer on the other leg, never its
+      // category — see transferDetect.ts's own comment on why. (Exception inside
+      // settleCrossBankPartner: an outgoing leg on a SpareBank pool account
+      // becomes the counted pool withdrawal instead.)
+      if (crossBankMatchId) {
+        await settleCrossBankPartner(crossBankMatchId, tx);
+        await ensureCrossBankFee(createdId, crossBankMatchId, tx);
+      }
+      // A just-settled hold must not stay in the cached pending list (it would count twice in the free balance).
+      await tx.appSetting.deleteMany({ where: { key: `monoPending:${userId}` } });
+    }, { timeout: 15000, maxWait: 10000 });
   } catch (e: any) {
     // The webhook and a manual /monobank/sync (or two overlapping syncs) can
     // both reach this function for the same never-before-seen item — the
@@ -382,53 +431,6 @@ export async function ingestStatementItem(userId: number, householdId: number, i
     if (e?.code === 'P2002') return 'skipped_duplicate';
     throw e;
   }
-
-  // Only an intent whose category was usable is consumed; a rejected one (category
-  // deactivated / wrong type) is left to expire instead of being silently lost.
-  if (intent && intentCat) await prisma.pendingCategoryIntent.deleteMany({ where: { id: intent.id } });
-
-  // The matched OTHER half of a same-bank transfer was recorded earlier
-  // under whatever category it originally guessed (it had no way to know
-  // about this side yet) — retroactively reclassify it now too, or only the
-  // later-arriving side would ever get excluded from budget totals.
-  if (matchedTransferId) {
-    // updateMany + NOT_MANUAL: the matcher already skips hand-edited legs;
-    // the guard also covers an edit landing between the match and this write.
-    await prisma.transaction.updateMany({
-      where: { id: matchedTransferId, AND: [NOT_MANUAL] },
-      data: { categoryId, categorySource, isTransfer: true },
-    });
-  }
-  // Reversal ingested after its purchase: the purchase is excluded too.
-  if (reversalOriginal) {
-    await prisma.transaction.updateMany({ where: { id: reversalOriginal.id, AND: [NOT_MANUAL] }, data: { isTransfer: true } });
-  }
-  // Purchase ingested after its reversal: the reversal is excluded and takes
-  // the purchase's category.
-  if (pairedReversalId) {
-    await prisma.transaction.updateMany({
-      where: { id: pairedReversalId, AND: [NOT_MANUAL] },
-      data: { categoryId, categorySource: 'reversal', isTransfer: true },
-    });
-  }
-  // Account migration: an opposite leg stored before this rule existed (or counted by
-  // an older ingest) is excluded too. Same user + same day only.
-  if (migration) {
-    await prisma.transaction.updateMany({
-      where: { userId, source: 'mono', isTransfer: false, date, id: { not: createdId }, monoMerchant: { contains: 'в рамках міграції рахунку', mode: 'insensitive' as const }, AND: [NOT_MANUAL] },
-      data: { categoryId, isTransfer: true },
-    });
-  }
-  // Cross-bank match: only flip isTransfer on the other leg, never its
-  // category — see transferDetect.ts's own comment on why. (Exception inside
-  // settleCrossBankPartner: an outgoing leg on a SpareBank pool account
-  // becomes the counted pool withdrawal instead.)
-  if (crossBankMatchId) {
-    await settleCrossBankPartner(crossBankMatchId);
-    await ensureCrossBankFee(createdId, crossBankMatchId);
-  }
-  // A just-settled hold must not stay in the cached pending list (it would count twice in the free balance).
-  await prisma.appSetting.deleteMany({ where: { key: `monoPending:${userId}` } });
 
   return 'created';
 }

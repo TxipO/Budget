@@ -72,6 +72,7 @@ export async function guessCategoryByLLM(merchantText: string, categoryNames: st
         response_format: { type: 'json_object' },
         temperature: 0,
       }),
+      signal: AbortSignal.timeout(15_000),
     });
     if (!res.ok) return null;
     const data = await res.json().catch(() => null);

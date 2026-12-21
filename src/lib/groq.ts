@@ -40,8 +40,9 @@ export async function transcribe(audio: Buffer, currency: { spokenUk: string; sp
     method: 'POST',
     headers: { Authorization: `Bearer ${apiKey}` },
     body: form,
-  });
-  if (!res.ok) return null; // rate limit, transient error — treated as "couldn't understand", not a crash
+    signal: AbortSignal.timeout(30_000),
+  }).catch(() => null);
+  if (!res?.ok) return null; // rate limit, transient error — treated as "couldn't understand", not a crash
 
   const data = await res.json().catch(() => null);
   const text = typeof data?.text === 'string' ? data.text.trim() : '';

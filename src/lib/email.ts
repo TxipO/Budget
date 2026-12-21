@@ -21,6 +21,7 @@ export async function sendMagicLinkEmail(to: string, link: string): Promise<void
       subject: 'Вхід у Бюджет',
       html: `<p>Натисніть, щоб увійти:</p><p><a href="${link}">${link}</a></p><p style="color:#888">Посилання дійсне 15 хвилин. Якщо ви не запитували вхід — просто проігноруйте цей лист.</p>`,
     }),
+    signal: AbortSignal.timeout(10_000),
   });
 
   if (!res.ok) {

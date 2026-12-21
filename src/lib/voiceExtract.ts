@@ -68,6 +68,7 @@ export async function extractWithLLM(
       response_format: { type: 'json_object' },
       temperature: 0,
     }),
+    signal: AbortSignal.timeout(15_000),
   });
   if (!res.ok) return null; // rate limit, transient error — falls back to rule-based, not a crash
 

@@ -51,10 +51,11 @@ export class EnableBankingError extends Error {
 }
 
 async function call(path: string, init?: RequestInit) {
-  const res = await fetch(`${BASE}${path}`, {
-    ...init,
-    headers: { Authorization: `Bearer ${signJwt()}`, 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
-  });
+  const unreachable = () => new EnableBankingError('Enable Banking не відповідає — спробуйте пізніше', 504);
+  // Built outside the fetch: a missing/broken key must not be reported as a timeout.
+  const headers = { Authorization: `Bearer ${signJwt()}`, 'Content-Type': 'application/json', ...(init?.headers ?? {}) };
+  const res = await fetch(`${BASE}${path}`, { ...init, headers, signal: AbortSignal.timeout(30_000) })
+    .catch(() => { throw unreachable(); });
   if (res.status === 429) {
     // Two different things can produce a 429 here, worth telling apart:
     // Enable Banking's own gateway throttling OUR app's credentials
@@ -86,7 +87,8 @@ async function call(path: string, init?: RequestInit) {
     console.error(`[enableBanking] ${init?.method ?? 'GET'} ${safePath} -> ${res.status}${summary ? `: ${summary}` : ''}`);
     throw new EnableBankingError(`Enable Banking API помилка: ${res.status}${summary ? ` (${summary})` : ''}`, res.status);
   }
-  return res.json();
+  // The same timeout also covers a body that stalls after the headers.
+  return res.json().catch(e => { throw e?.name === 'TimeoutError' ? unreachable() : e; });
 }
 
 export interface Aspsp {

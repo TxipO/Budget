@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 
 // Cross-BANK same-person transfer detection — a third variant alongside
@@ -260,8 +261,8 @@ export async function findUnresolvedInternalTransferMatch(
 // (SparebankAccount.categoryId, set once in Settings), or null for an ordinary
 // account / an inactive or non-savings mapping. The explicit fact every pool
 // decision in the ingest path is built on.
-export async function poolCategoryIdOf(sparebankAccountId: number): Promise<number | null> {
-  const a = await prisma.sparebankAccount.findUnique({
+export async function poolCategoryIdOf(sparebankAccountId: number, db: Prisma.TransactionClient = prisma): Promise<number | null> {
+  const a = await db.sparebankAccount.findUnique({
     where: { id: sparebankAccountId },
     select: { categoryId: true, category: { select: { isActive: true, type: true } } },
   });
@@ -276,15 +277,15 @@ export async function poolCategoryIdOf(sparebankAccountId: number): Promise<numb
 // the counted leg and it is the incoming Monobank leg that stays excluded.
 // Excluding the pool leg instead made a pool Paysend vanish from the pool's
 // balance. Never touches a hand-edited row.
-export async function settleCrossBankPartner(partnerId: number): Promise<void> {
-  const p = await prisma.transaction.findFirst({
+export async function settleCrossBankPartner(partnerId: number, db: Prisma.TransactionClient = prisma): Promise<void> {
+  const p = await db.transaction.findFirst({
     where: { id: partnerId, AND: [NOT_MANUAL] },
     select: { source: true, sbTransactionId: true, category: { select: { type: true } } },
   });
   if (!p) return;
   const acctId = p.source === 'sparebank' && p.category.type === 'expense' ? Number(p.sbTransactionId?.match(/^sb(\d+)\|/)?.[1]) : NaN;
-  const poolCategoryId = Number.isFinite(acctId) ? await poolCategoryIdOf(acctId) : null;
-  await prisma.transaction.updateMany({
+  const poolCategoryId = Number.isFinite(acctId) ? await poolCategoryIdOf(acctId, db) : null;
+  await db.transaction.updateMany({
     where: { id: partnerId, AND: [NOT_MANUAL] },
     data: poolCategoryId !== null
       ? { categoryId: poolCategoryId, categorySource: null, savingsWithdrawal: true, isTransfer: false }
@@ -310,8 +311,8 @@ const round2 = (n: number) => Math.round(n * 100) / 100;
 // Call after BOTH legs are persisted and flipped. Safe to call repeatedly and
 // from either ingest order: idempotent via the `(#<outId> →` marker in details.
 // Returns the created fee row id, or null (nothing to do / already booked).
-export async function ensureCrossBankFee(legAId: number, legBId: number): Promise<number | null> {
-  const legs = await prisma.transaction.findMany({
+export async function ensureCrossBankFee(legAId: number, legBId: number, db: Prisma.TransactionClient = prisma): Promise<number | null> {
+  const legs = await db.transaction.findMany({
     where: { id: { in: [legAId, legBId] } },
     select: { id: true, date: true, amount: true, details: true, monoMerchant: true, sbCounterparty: true, userId: true, householdId: true, isTransfer: true, source: true, savingsWithdrawal: true, category: { select: { type: true } } },
   });
@@ -330,15 +331,15 @@ export async function ensureCrossBankFee(legAId: number, legBId: number): Promis
   if (fee <= 0 || fee > out.amount * MAX_FEE_RATIO) return null;
 
   const marker = `(#${out.id} →`;
-  const existing = await prisma.transaction.findFirst({ where: { householdId: out.householdId, source: 'fee', details: { contains: marker } }, select: { id: true } });
+  const existing = await db.transaction.findFirst({ where: { householdId: out.householdId, source: 'fee', details: { contains: marker } }, select: { id: true } });
   if (existing) return null;
 
-  const cats = await prisma.category.findMany({ where: { householdId: out.householdId, type: 'expense', isActive: true, name: { in: FEE_CATEGORY_NAMES } }, select: { id: true, name: true } });
+  const cats = await db.category.findMany({ where: { householdId: out.householdId, type: 'expense', isActive: true, name: { in: FEE_CATEGORY_NAMES } }, select: { id: true, name: true } });
   const cat = FEE_CATEGORY_NAMES.map(n => cats.find(c => c.name === n)).find(Boolean);
   if (!cat) return null;
 
   const word = TRANSFER_INTERMEDIARY_KEYWORDS.exec(legs.map(l => `${l.details} ${l.sbCounterparty ?? ''} ${l.monoMerchant ?? ''}`).join(' '))?.[0];
-  const created = await prisma.transaction.create({
+  const created = await db.transaction.create({
     data: {
       householdId: out.householdId,
       date: out.date,

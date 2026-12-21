@@ -24,10 +24,12 @@ export class MonobankError extends Error {
 }
 
 async function call(path: string, token: string, init?: RequestInit) {
+  const unreachable = () => new MonobankError('Monobank не відповідає — спробуйте пізніше', 504);
   const res = await fetch(`${BASE}${path}`, {
     ...init,
     headers: { 'X-Token': token, ...(init?.headers ?? {}) },
-  });
+    signal: AbortSignal.timeout(30_000),
+  }).catch(() => { throw unreachable(); });
   // Monobank answers errors with {"errorDescription": "..."} — keep it (short,
   // one line, token scrubbed) instead of a bare status, and log it with the
   // account id masked.
@@ -48,7 +50,8 @@ async function call(path: string, token: string, init?: RequestInit) {
   if (!res.ok) {
     throw new MonobankError(`Monobank API помилка: ${res.status}${desc ? ` — ${desc}` : ''}`, res.status);
   }
-  return res.json();
+  // The same timeout also covers a body that stalls after the headers.
+  return res.json().catch(e => { throw e?.name === 'TimeoutError' ? unreachable() : e; });
 }
 
 // Never throws; null clears. Surfaced in /api/monobank/status and the dashboard
@@ -147,9 +150,15 @@ export const ISO_4217 = { UAH: 980, NOK: 578, USD: 840 };
 // Public endpoint, no token needed. Used to convert a card purchase's own
 // currency to the app's currency (kr / NOK) at import time.
 export async function getExchangeRate(fromCcy: number, toCcy: number): Promise<number | null> {
-  const res = await fetch(`${BASE}/bank/currency`);
-  if (!res.ok) return null;
-  const rates: { currencyCodeA: number; currencyCodeB: number; rateCross?: number; rateBuy?: number; rateSell?: number }[] = await res.json();
+  // A timeout or network failure is "no rate" too, so getCachedExchangeRate's stale fallback applies.
+  let rates: { currencyCodeA: number; currencyCodeB: number; rateCross?: number; rateBuy?: number; rateSell?: number }[];
+  try {
+    const res = await fetch(`${BASE}/bank/currency`, { signal: AbortSignal.timeout(10_000) });
+    if (!res.ok) return null;
+    rates = await res.json();
+  } catch {
+    return null;
+  }
 
   // A 0 / NaN / negative rate is "missing", not a rate (it booked amounts as 0.00).
   const firstRate = (r?: { rateCross?: number; rateBuy?: number; rateSell?: number }) =>
