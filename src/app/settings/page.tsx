@@ -484,11 +484,23 @@ export default function SettingsPage() {
       toast(created !== null ? `SpareBank 1 підключено, додано транзакцій: ${created}` : 'SpareBank 1 підключено');
       loadSbStatus();
     } else if (sbResult === 'error') {
-      toast('Не вдалося підключити SpareBank 1', 'error');
+      const why: Record<string, string> = {
+        bank: 'банк або Enable Banking відхилив згоду (скасовано чи відмовлено)',
+        params: 'банк повернув неповну відповідь',
+        state: 'посилання застаріло (більше 15 хвилин), спробуйте ще раз',
+        session: 'сесію застосунку втрачено під час входу в банк — увійдіть і спробуйте з того самого браузера',
+        user: 'користувача не знайдено в цьому домогосподарстві',
+        exchange: 'Enable Banking не прийняв код від банку',
+        no_accounts: 'банк не віддав жодного рахунку — ймовірно, ваші рахунки не додані до застосунку в Enable Banking Control Panel',
+        internal: 'внутрішня помилка сервера',
+      };
+      const reason = why[params.get('reason') ?? ''];
+      toast(reason ? `Не вдалося підключити SpareBank 1: ${reason}` : 'Не вдалося підключити SpareBank 1', 'error', undefined, 12000);
     }
     if (sbResult) {
       params.delete('sparebank');
       params.delete('created');
+      params.delete('reason');
       const qs = params.toString();
       window.history.replaceState({}, '', qs ? `?${qs}` : window.location.pathname);
     }
