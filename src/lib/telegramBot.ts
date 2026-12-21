@@ -17,15 +17,20 @@ export async function downloadVoice(fileId: string): Promise<Buffer | null> {
   const token = process.env.TELEGRAM_BOT_TOKEN;
   if (!token) throw new Error('TELEGRAM_BOT_TOKEN not configured');
 
-  const fileRes = await fetch(`${botApiBase()}/getFile?file_id=${encodeURIComponent(fileId)}`);
-  if (!fileRes.ok) return null;
-  const fileData = await fileRes.json().catch(() => null);
-  const filePath = fileData?.result?.file_path;
-  if (typeof filePath !== 'string' || !filePath) return null;
+  try {
+    const fileRes = await fetch(`${botApiBase()}/getFile?file_id=${encodeURIComponent(fileId)}`, { signal: AbortSignal.timeout(10_000) });
+    if (!fileRes.ok) return null;
+    const fileData = await fileRes.json().catch(() => null);
+    const filePath = fileData?.result?.file_path;
+    if (typeof filePath !== 'string' || !filePath) return null;
 
-  const audioRes = await fetch(`https://api.telegram.org/file/bot${token}/${filePath}`);
-  if (!audioRes.ok) return null;
-  return Buffer.from(await audioRes.arrayBuffer());
+    const audioRes = await fetch(`https://api.telegram.org/file/bot${token}/${filePath}`, { signal: AbortSignal.timeout(30_000) });
+    if (!audioRes.ok) return null;
+    return Buffer.from(await audioRes.arrayBuffer());
+  } catch (e) { // timeout/network; only the name is logged, the URL carries the bot token
+    console.error('[telegramBot] downloadVoice failed', e instanceof Error ? e.name : 'unknown');
+    return null;
+  }
 }
 
 // Every send is recorded in NotificationLog (the Bot API can't read back what the bot
@@ -40,6 +45,7 @@ export async function sendMessage(chatId: number, text: string, opts: { kind?: s
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ chat_id: chatId, text, ...(opts.keyboard ? { reply_markup: { inline_keyboard: opts.keyboard } } : {}) }),
+      signal: AbortSignal.timeout(10_000),
     });
     ok = res.ok;
     if (!ok) error = `${res.status} ${await res.text().catch(() => '')}`;
@@ -67,7 +73,7 @@ export async function notifyHousehold(householdId: number, text: string, keyboar
 // Callback-button answers: both are best-effort (a failed edit must never fail the webhook).
 async function botCall(method: string, body: Record<string, unknown>): Promise<void> {
   try {
-    await fetch(`${botApiBase()}/${method}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    await fetch(`${botApiBase()}/${method}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(10_000) });
   } catch (e) {
     console.error('[telegramBot]', method, 'failed', e instanceof Error ? e.message.split(process.env.TELEGRAM_BOT_TOKEN ?? '\0').join('***') : e);
   }

@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { roundMoney } from '@/lib/validate';
 import { guessCategoryId } from '@/lib/categoryGuess';
@@ -14,6 +15,7 @@ import { looksLikeTransferIntermediary, findCrossBankTransferMatch, ensureCrossB
 // 'Переказ між рахунками' (type 'savings') to a dedicated 'transfer' type.
 const TRANSFER_CATEGORY_NAME = 'Перекази';
 const TRANSFER_CATEGORY_TYPE = 'transfer';
+const TX_OPTIONS = { timeout: 15000, maxWait: 10000 };
 
 // SpareBank 1's own remittance_information format for (some) card
 // transactions embeds transaction-specific data directly in the text:
@@ -253,8 +255,8 @@ async function resolveUnresolvedPoolLeg(userId: number, selfAccountId: number, i
 
 // Files the stored mirror leg into the pool category as the excluded half.
 // Idempotent (no write when already so) and never touches a hand-edited row.
-async function mirrorPoolSibling(id: number, categoryId: number, savingsWithdrawal: boolean): Promise<void> {
-  await prisma.transaction.updateMany({
+async function mirrorPoolSibling(id: number, categoryId: number, savingsWithdrawal: boolean, db: Prisma.TransactionClient = prisma): Promise<void> {
+  await db.transaction.updateMany({
     where: { id, AND: [NOT_MANUAL], OR: [{ categoryId: { not: categoryId } }, { isTransfer: false }, { savingsWithdrawal: !savingsWithdrawal }] },
     data: { categoryId, categorySource: null, savingsWithdrawal, isTransfer: true },
   });
@@ -263,8 +265,8 @@ async function mirrorPoolSibling(id: number, categoryId: number, savingsWithdraw
 // The only way a partner leg is ever flipped to isTransfer. The matchers
 // already exclude 'manual' rows; the guard here also covers a row edited by
 // hand in the instant between the match and this write.
-async function flipPartner(id: number): Promise<void> {
-  await prisma.transaction.updateMany({ where: { id, AND: [NOT_MANUAL] }, data: { isTransfer: true } });
+async function flipPartner(id: number, db: Prisma.TransactionClient = prisma): Promise<void> {
+  await db.transaction.updateMany({ where: { id, AND: [NOT_MANUAL] }, data: { isTransfer: true } });
 }
 
 // A placeholder transfer that the bank later RE-BOOKS under a new date and its
@@ -417,26 +419,24 @@ export interface IngestOutcome { status: IngestResult; id?: number; extraIds?: n
 
 // Other pot's leg for a pool -> hand-added pool transfer (the manual account never syncs, so its leg never arrives).
 // Keyed `<main key>~pair` (unique per user) so it is idempotent; a tombstone (the person deleted it) is respected.
-async function ensureCompanionLeg(userId: number, householdId: number, storageKey: string, leg: { date: Date; categoryId: number; amount: number; details: string; savingsWithdrawal: boolean }): Promise<number[]> {
+async function ensureCompanionLeg(userId: number, householdId: number, storageKey: string, leg: { date: Date; categoryId: number; amount: number; details: string; savingsWithdrawal: boolean }, db: Prisma.TransactionClient = prisma): Promise<number[]> {
   const pairKey = `${storageKey}~pair`;
   const [present, deleted] = await Promise.all([
-    prisma.transaction.findFirst({
+    db.transaction.findFirst({
       where: { userId, sbTransactionId: pairKey }, // no keyless companions exist in prod (checked 2026-12-11)
       select: { id: true },
     }),
-    prisma.deletedBankTransaction.findUnique({ where: { userId_source_bankKey: { userId, source: 'sparebank', bankKey: pairKey } }, select: { id: true } }),
+    db.deletedBankTransaction.findUnique({ where: { userId_source_bankKey: { userId, source: 'sparebank', bankKey: pairKey } }, select: { id: true } }),
   ]);
   if (present || deleted) return [];
-  try {
-    const { id } = await prisma.transaction.create({
-      data: { householdId, ...leg, categorySource: null, userId, source: 'sparebank', sbTransactionId: pairKey, isTransfer: false },
-      select: { id: true },
-    });
-    return [id];
-  } catch (e: any) {
-    if (e?.code === 'P2002') return []; // an overlapping sync created it first
-    throw e;
-  }
+  // skipDuplicates, not catch-P2002: a unique violation would abort the caller's whole Postgres transaction.
+  // It also covers an overlapping sync that created it first.
+  const rows = await db.transaction.createManyAndReturn({
+    data: [{ householdId, ...leg, categorySource: null, userId, source: 'sparebank', sbTransactionId: pairKey, isTransfer: false }],
+    skipDuplicates: true,
+    select: { id: true },
+  });
+  return rows.map(r => r.id);
 }
 
 // Single source of truth for turning one Enable Banking transaction into a
@@ -558,13 +558,17 @@ export async function ingestTransaction(userId: number, householdId: number, ite
       // pre-merchantText row, never hand-edited under the sync's own rules).
       const detailsUntouched = placeholder.merchantText === null || placeholder.details === placeholder.merchantText;
       try {
-        const { count } = await prisma.transaction.updateMany({
-          where: { id: placeholder.id, sbTransactionId: placeholder.sbTransactionId, AND: [NOT_MANUAL] },
-          data: { sbTransactionId: storageKey, ...(sameMonth ? { date } : {}), sbCounterparty: counterparty || null, ...(counterpartyAccount ? { sbCounterpartyAccount: counterpartyAccount } : {}), merchantText, ...(detailsUntouched ? { details } : {}) },
-        });
-        if (count === 1) {
+        // One transaction: a main row re-keyed without its `~pair` leg would never be fixed by a later sync.
+        const count = await prisma.$transaction(async tx => {
+          const { count } = await tx.transaction.updateMany({
+            where: { id: placeholder.id, sbTransactionId: placeholder.sbTransactionId, AND: [NOT_MANUAL] },
+            data: { sbTransactionId: storageKey, ...(sameMonth ? { date } : {}), sbCounterparty: counterparty || null, ...(counterpartyAccount ? { sbCounterpartyAccount: counterpartyAccount } : {}), merchantText, ...(detailsUntouched ? { details } : {}) },
+          });
           // The companion leg (if any) follows its main row's key.
-          if (placeholder.sbTransactionId) await prisma.transaction.updateMany({ where: { userId, sbTransactionId: `${placeholder.sbTransactionId}~pair` }, data: { sbTransactionId: `${storageKey}~pair` } });
+          if (count === 1 && placeholder.sbTransactionId) await tx.transaction.updateMany({ where: { userId, sbTransactionId: `${placeholder.sbTransactionId}~pair` }, data: { sbTransactionId: `${storageKey}~pair` } });
+          return count;
+        }, TX_OPTIONS);
+        if (count === 1) {
           rebooked = true;
           existing = { ...placeholder, details: detailsUntouched ? details : placeholder.details, merchantText };
         }
@@ -770,34 +774,36 @@ export async function ingestTransaction(userId: number, householdId: number, ite
     // correctly-resolved row get re-processed and corrupted the next day
     // (see findSavingsTransferMirror's own comment on the exact incident).
     // A no-op recompute now behaves exactly like an ordinary duplicate hit.
-    if (unresolvedPoolLeg?.mirrorId) await mirrorPoolSibling(unresolvedPoolLeg.mirrorId, categoryId, savingsWithdrawal);
-    // Before the no-change return: a placeholder that only now resolves to the hand-added pot still owes its deposit leg.
-    const extraIds = companionCategoryId !== null
-      ? await ensureCompanionLeg(userId, householdId, storageKey, { date, categoryId: companionCategoryId, amount, details, savingsWithdrawal: !savingsWithdrawal })
-      : [];
-    const changed = existing.categoryId !== categoryId || existing.isTransfer !== isTransfer || existing.savingsWithdrawal !== savingsWithdrawal;
-    if (!changed) return rebooked ? { status: 'reconciled', id: existing.id, extraIds } : { status: 'skipped_duplicate', extraIds };
-    await prisma.transaction.update({
-      where: { id: existing.id },
-      data: {
-        categoryId, categorySource, isTransfer, savingsWithdrawal, sbCounterparty: counterparty || null,
-        ...(counterpartyAccount ? { sbCounterpartyAccount: counterpartyAccount } : {}),
-        // merchantText is always refreshed. details is also the user's editable
-        // comment, so the bank's text replaces it only while it still equals
-        // the previous merchantText (never edited) — otherwise a sync would
-        // clobber the user's comment.
-        merchantText,
-        ...(existing.merchantText !== null && existing.details === existing.merchantText ? { details } : {}),
-      },
-    });
-    if (crossBankMatchId) {
-      await flipPartner(crossBankMatchId);
-      await ensureCrossBankFee(existing.id, crossBankMatchId);
-    }
-    if (unresolvedInternalMatchId) {
-      await flipPartner(unresolvedInternalMatchId);
-    }
-    return { status: 'reconciled', id: existing.id, extraIds };
+    return prisma.$transaction(async (tx): Promise<IngestOutcome> => {
+      if (unresolvedPoolLeg?.mirrorId) await mirrorPoolSibling(unresolvedPoolLeg.mirrorId, categoryId, savingsWithdrawal, tx);
+      // Before the no-change return: a placeholder that only now resolves to the hand-added pot still owes its deposit leg.
+      const extraIds = companionCategoryId !== null
+        ? await ensureCompanionLeg(userId, householdId, storageKey, { date, categoryId: companionCategoryId, amount, details, savingsWithdrawal: !savingsWithdrawal }, tx)
+        : [];
+      const changed = existing.categoryId !== categoryId || existing.isTransfer !== isTransfer || existing.savingsWithdrawal !== savingsWithdrawal;
+      if (!changed) return rebooked ? { status: 'reconciled', id: existing.id, extraIds } : { status: 'skipped_duplicate', extraIds };
+      await tx.transaction.update({
+        where: { id: existing.id },
+        data: {
+          categoryId, categorySource, isTransfer, savingsWithdrawal, sbCounterparty: counterparty || null,
+          ...(counterpartyAccount ? { sbCounterpartyAccount: counterpartyAccount } : {}),
+          // merchantText is always refreshed. details is also the user's editable
+          // comment, so the bank's text replaces it only while it still equals
+          // the previous merchantText (never edited) — otherwise a sync would
+          // clobber the user's comment.
+          merchantText,
+          ...(existing.merchantText !== null && existing.details === existing.merchantText ? { details } : {}),
+        },
+      });
+      if (crossBankMatchId) {
+        await flipPartner(crossBankMatchId, tx);
+        await ensureCrossBankFee(existing.id, crossBankMatchId, tx);
+      }
+      if (unresolvedInternalMatchId) {
+        await flipPartner(unresolvedInternalMatchId, tx);
+      }
+      return { status: 'reconciled', id: existing.id, extraIds };
+    }, TX_OPTIONS);
   }
 
   // Same double-count guard as Ф5 (Monobank) — a sparebank transaction
@@ -814,29 +820,57 @@ export async function ingestTransaction(userId: number, householdId: number, ite
     },
   });
 
-  let created;
+  // All-or-nothing: a throw rolls the main row back too, so the item is skipped (sync not marked complete) and the next
+  // sync retries all of it, instead of finding a stored main row with a partner leg or fee missing.
   try {
-    created = await prisma.transaction.create({
-      data: {
-        householdId,
-        date,
-        categoryId,
-        categorySource,
-        ...(trip ? { tripId: trip.tripId, tripPrevCategoryId: trip.prevCategoryId, tripPrevCategorySource: trip.prevSource } : {}),
-        amount,
-        details,
-        merchantText,
-        userId,
-        source: 'sparebank',
-        possibleDuplicateOf: possibleDup?.id ?? null,
-        sbTransactionId: storageKey,
-        sbCounterparty: counterparty || null,
-        sbCounterpartyAccount: counterpartyAccount,
-        savingsWithdrawal,
-        isTransfer,
-      },
-      select: { id: true },
-    });
+    return await prisma.$transaction(async (tx): Promise<IngestOutcome> => {
+      const created = await tx.transaction.create({
+        data: {
+          householdId,
+          date,
+          categoryId,
+          categorySource,
+          ...(trip ? { tripId: trip.tripId, tripPrevCategoryId: trip.prevCategoryId, tripPrevCategorySource: trip.prevSource } : {}),
+          amount,
+          details,
+          merchantText,
+          userId,
+          source: 'sparebank',
+          possibleDuplicateOf: possibleDup?.id ?? null,
+          sbTransactionId: storageKey,
+          sbCounterparty: counterparty || null,
+          sbCounterpartyAccount: counterpartyAccount,
+          savingsWithdrawal,
+          isTransfer,
+        },
+        select: { id: true },
+      });
+
+      const extraIds = companionCategoryId !== null
+        ? await ensureCompanionLeg(userId, householdId, storageKey, { date, categoryId: companionCategoryId, amount, details, savingsWithdrawal: !savingsWithdrawal }, tx)
+        : [];
+
+      // Consumed only when its category was usable (a rejected one expires instead of being lost).
+      if (intent && intentCat) await tx.pendingCategoryIntent.deleteMany({ where: { id: intent.id } });
+
+      // Cross-bank match: only flip isTransfer on the other leg (Monobank side),
+      // never its category — see transferDetect.ts's own comment on why.
+      if (crossBankMatchId) {
+        await flipPartner(crossBankMatchId, tx);
+        await ensureCrossBankFee(created.id, crossBankMatchId, tx);
+      }
+      // Same-bank unresolved-account match — same "only flip isTransfer, never
+      // touch categoryId" rule, for the same reason: the sibling already
+      // resolved to whatever it resolved to, and this fix's whole job is to
+      // stop excluding it from being a transfer, not to relitigate its category.
+      if (unresolvedInternalMatchId) {
+        await flipPartner(unresolvedInternalMatchId, tx);
+      }
+      // Pool placeholder transfer created AFTER its mirror leg was already stored.
+      if (unresolvedPoolLeg?.mirrorId) await mirrorPoolSibling(unresolvedPoolLeg.mirrorId, categoryId, savingsWithdrawal, tx);
+
+      return { status: 'created', id: created.id, extraIds };
+    }, TX_OPTIONS);
   } catch (e: any) {
     // Same race as monoIngest — two overlapping syncs can both pass the
     // findUnique check before either commits; the loser hits P2002, which is
@@ -844,30 +878,4 @@ export async function ingestTransaction(userId: number, householdId: number, ite
     if (e?.code === 'P2002') return { status: 'skipped_duplicate' };
     throw e;
   }
-
-  // A throw here skips this item (sync not marked complete); the next sync reconciles the stored main row and retries.
-  const extraIds = companionCategoryId !== null
-    ? await ensureCompanionLeg(userId, householdId, storageKey, { date, categoryId: companionCategoryId, amount, details, savingsWithdrawal: !savingsWithdrawal })
-    : [];
-
-  // Consumed only when its category was usable (a rejected one expires instead of being lost).
-  if (intent && intentCat) await prisma.pendingCategoryIntent.deleteMany({ where: { id: intent.id } });
-
-  // Cross-bank match: only flip isTransfer on the other leg (Monobank side),
-  // never its category — see transferDetect.ts's own comment on why.
-  if (crossBankMatchId) {
-    await flipPartner(crossBankMatchId);
-    await ensureCrossBankFee(created.id, crossBankMatchId);
-  }
-  // Same-bank unresolved-account match — same "only flip isTransfer, never
-  // touch categoryId" rule, for the same reason: the sibling already
-  // resolved to whatever it resolved to, and this fix's whole job is to
-  // stop excluding it from being a transfer, not to relitigate its category.
-  if (unresolvedInternalMatchId) {
-    await flipPartner(unresolvedInternalMatchId);
-  }
-  // Pool placeholder transfer created AFTER its mirror leg was already stored.
-  if (unresolvedPoolLeg?.mirrorId) await mirrorPoolSibling(unresolvedPoolLeg.mirrorId, categoryId, savingsWithdrawal);
-
-  return { status: 'created', id: created.id, extraIds };
 }
