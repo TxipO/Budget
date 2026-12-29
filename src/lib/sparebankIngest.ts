@@ -8,6 +8,7 @@ import { getCachedExchangeRate, ISO_4217 } from '@/lib/monobank';
 import { merchantKey as toMerchantKey } from '@/lib/merchantKey';
 import { numericForCurrency } from '@/lib/currencies';
 import { travelOverride } from '@/lib/travelMode';
+import { stampDate, findSeen, parseSeen, sbSeenKey, type SeenReservation } from '@/lib/purchaseDate';
 import { matchIntent, SB_TOLERANCE } from '@/lib/holdMatch';
 import { looksLikeTransferIntermediary, findCrossBankTransferMatch, ensureCrossBankFee, looksLikeUnresolvedInternalTransfer, findUnresolvedInternalTransferMatch, poolCategoryIdOf, NOT_MANUAL } from '@/lib/transferDetect';
 
@@ -756,11 +757,24 @@ export async function ingestTransaction(userId: number, householdId: number, ite
     }
   }
 
+  // `date` is only when the bank booked it; a new card purchase is stored on the day it was made
+  // (lib/purchaseDate). Keys, intents, transfer matching and companion legs stay on the booking date.
+  let purchaseDate: Date | null = null;
+  let reservation: SeenReservation | null = null;
+  if (!existing && txType === 'expense' && !isTransfer && transferAccountId === null && !unresolvedPoolLeg) {
+    // Looked up even when stamped: a leftover reservation would later date another purchase.
+    const seen = parseSeen((await prisma.appSetting.findUnique({ where: { key: sbSeenKey(userId) } }))?.value).items;
+    reservation = seen[findSeen(seen, { text: merchantText, nok: amountOriginal, bookingDate: date })] ?? null;
+    purchaseDate = stampDate((item.remittance_information ?? []).join(' ').trim(), date)
+      ?? (reservation ? new Date(reservation.time * 1000) : null);
+  }
+  const storedDate = purchaseDate ?? date;
+
   // Travel mode — new rows only (a reconcile must never re-file a stored row), and
   // after every transfer check above so a transfer is never a trip purchase.
   let trip: Awaited<ReturnType<typeof travelOverride>> = null;
   if (guessed && !existing && !isTransfer && txType === 'expense' && categorySource) {
-    trip = await travelOverride({ householdId, account: `sb:${selfAccountId}`, bank: 'sparebank', date, key: merchantKey, guess: { categoryId, source: categorySource } });
+    trip = await travelOverride({ householdId, account: `sb:${selfAccountId}`, bookedOnly: !purchaseDate, date: storedDate, key: merchantKey, guess: { categoryId, source: categorySource } });
     if (trip) { categoryId = trip.categoryId; categorySource = 'travel'; }
   }
 
@@ -809,8 +823,8 @@ export async function ingestTransaction(userId: number, householdId: number, ite
   // Same double-count guard as Ф5 (Monobank) — a sparebank transaction
   // landing in a category+month that already has an Excel-imported row is a
   // real signal two independent writers might be recording the same event.
-  const monthStart = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1));
-  const monthEnd = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1));
+  const monthStart = new Date(Date.UTC(storedDate.getUTCFullYear(), storedDate.getUTCMonth(), 1));
+  const monthEnd = new Date(Date.UTC(storedDate.getUTCFullYear(), storedDate.getUTCMonth() + 1, 1));
   const possibleDup = await prisma.transaction.findFirst({
     where: {
       householdId,
@@ -827,7 +841,7 @@ export async function ingestTransaction(userId: number, householdId: number, ite
       const created = await tx.transaction.create({
         data: {
           householdId,
-          date,
+          date: storedDate,
           categoryId,
           categorySource,
           ...(trip ? { tripId: trip.tripId, tripPrevCategoryId: trip.prevCategoryId, tripPrevCategorySource: trip.prevSource } : {}),
@@ -852,6 +866,17 @@ export async function ingestTransaction(userId: number, householdId: number, ite
 
       // Consumed only when its category was usable (a rejected one expires instead of being lost).
       if (intent && intentCat) await tx.pendingCategoryIntent.deleteMany({ where: { id: intent.id } });
+
+      // One reservation dates one purchase. Re-read here: the fetch may have rewritten the list meanwhile.
+      if (reservation) {
+        const key = sbSeenKey(userId);
+        const current = parseSeen((await tx.appSetting.findUnique({ where: { key } }))?.value);
+        const i = current.items.findIndex(r => r.time === reservation.time && r.nok === reservation.nok && r.text === reservation.text);
+        if (i >= 0) {
+          current.items.splice(i, 1);
+          await tx.appSetting.update({ where: { key }, data: { value: JSON.stringify(current) } });
+        }
+      }
 
       // Cross-bank match: only flip isTransfer on the other leg (Monobank side),
       // never its category — see transferDetect.ts's own comment on why.

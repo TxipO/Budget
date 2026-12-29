@@ -18,7 +18,6 @@ const SPAREBANK_BOOKING_LAG_DAYS = 3;
 const KNOWN_LOOKBACK_DAYS = 365;
 const DAY_MS = 86_400_000;
 
-export type Bank = 'mono' | 'sparebank';
 export type TripRule = Pick<Trip, 'id' | 'householdId' | 'startDate' | 'endDate' | 'accounts' | 'categoryId'>;
 const TRIP_RULE_SELECT = { id: true, householdId: true, startDate: true, endDate: true, accounts: true, categoryId: true } as const;
 
@@ -38,25 +37,31 @@ export function accountOf(row: { source: string; userId: number | null; sbTransa
   return null;
 }
 
-function lastDay(trip: Pick<TripRule, 'endDate'>, bank: Bank): Date | null {
-  return trip.endDate ? new Date(trip.endDate.getTime() + (bank === 'sparebank' ? SPAREBANK_BOOKING_LAG_DAYS : 0) * DAY_MS) : null;
+// True when a stored row's date is only the booking date: it still equals the one in its key. Mono dates are purchase dates.
+// shortcut: a purchase made on its booking day looks the same; store the purchase date's origin if that ever matters.
+export function isBookedOnly(row: { source: string; date: Date; sbTransactionId: string | null }): boolean {
+  return row.source === 'sparebank' && row.sbTransactionId?.split('|')[1] === row.date.toISOString().slice(0, 10);
 }
-function inWindow(trip: TripRule, date: Date, bank: Bank): boolean {
-  const end = lastDay(trip, bank);
+
+function lastDay(trip: Pick<TripRule, 'endDate'>, bookedOnly: boolean): Date | null {
+  return trip.endDate ? new Date(trip.endDate.getTime() + (bookedOnly ? SPAREBANK_BOOKING_LAG_DAYS : 0) * DAY_MS) : null;
+}
+function inWindow(trip: TripRule, date: Date, bookedOnly: boolean): boolean {
+  const end = lastDay(trip, bookedOnly);
   return date >= trip.startDate && (end === null || date <= end);
 }
 
-export async function findActiveTripFor(householdId: number, account: string, date: Date, bank: Bank): Promise<TripRule | null> {
+export async function findActiveTripFor(householdId: number, account: string, date: Date, bookedOnly: boolean): Promise<TripRule | null> {
   const trips = await prisma.trip.findMany({
     where: { householdId, accounts: { has: account }, startDate: { lte: date } },
     select: TRIP_RULE_SELECT,
     orderBy: { startDate: 'desc' },
   });
-  return trips.find(t => inWindow(t, date, bank)) ?? null;
+  return trips.find(t => inWindow(t, date, bookedOnly)) ?? null;
 }
 
 export interface TravelTx {
-  account: string; bank: Bank; date: Date;
+  account: string; bookedOnly: boolean; date: Date;
   key: string | null;                 // merchantKey; null = no usable merchant text
   categoryId: number; categorySource: string | null; categoryType: string; categoryLocked: boolean;
   isTransfer: boolean;
@@ -65,7 +70,7 @@ export interface TravelTx {
 // Everything except "is the merchant already known" (needs a DB read) — cheap gate.
 export function tripRuleHolds(trip: TripRule, tx: TravelTx): boolean {
   return trip.accounts.includes(tx.account)
-    && inWindow(trip, tx.date, tx.bank)
+    && inWindow(trip, tx.date, tx.bookedOnly)
     && !tx.isTransfer && tx.categoryType === 'expense'
     && tx.categoryId !== trip.categoryId
     && tx.categorySource !== null && WEAK_SOURCES.includes(tx.categorySource)
@@ -104,16 +109,16 @@ export async function knownMerchantKeys(trip: TripRule): Promise<Set<string>> {
 
 // Live ingest, called right after guessCategoryId. null = leave the guess alone.
 export async function travelOverride(a: {
-  householdId: number; account: string; bank: Bank; date: Date; key: string;
+  householdId: number; account: string; bookedOnly: boolean; date: Date; key: string;
   guess: { categoryId: number; source: string };
 }): Promise<{ categoryId: number; tripId: number; prevCategoryId: number; prevSource: string } | null> {
   if (!WEAK_SOURCES.includes(a.guess.source)) return null;
-  const trip = await findActiveTripFor(a.householdId, a.account, a.date, a.bank);
+  const trip = await findActiveTripFor(a.householdId, a.account, a.date, a.bookedOnly);
   if (!trip) return null;
   const cat = await prisma.category.findUnique({ where: { id: a.guess.categoryId }, select: { type: true, lockedFromModes: true } });
   if (!cat) return null;
   const tx: TravelTx = {
-    account: a.account, bank: a.bank, date: a.date, key: a.key || null,
+    account: a.account, bookedOnly: a.bookedOnly, date: a.date, key: a.key || null,
     categoryId: a.guess.categoryId, categorySource: a.guess.source, categoryType: cat.type, categoryLocked: cat.lockedFromModes, isTransfer: false,
   };
   if (!tripRuleHolds(trip, tx) || !decideTravel(trip, tx, await knownMerchantKeys(trip))) return null;
@@ -133,12 +138,12 @@ export async function ensureTravelCategory(householdId: number): Promise<number>
 
 export interface TravelCandidate {
   id: number; date: Date; amount: number; merchant: string;
-  account: string; categoryId: number; categoryName: string; categorySource: string;
+  account: string; categoryId: number; categoryName: string; categorySource: string; bookedOnly: boolean;
 }
 
 // Stored rows the rule would move into the trip right now (preview + apply).
 export async function tripCandidates(trip: TripRule): Promise<TravelCandidate[]> {
-  const end = lastDay(trip, 'sparebank'); // widest window; each row is re-checked against its own bank's
+  const end = lastDay(trip, true); // widest window; each row is re-checked against its own
   const rows = await prisma.transaction.findMany({
     where: {
       householdId: trip.householdId, source: { in: ['mono', 'sparebank'] }, isTransfer: false,
@@ -159,14 +164,14 @@ export async function tripCandidates(trip: TripRule): Promise<TravelCandidate[]>
     const account = accountOf(r);
     if (!account) continue;
     const tx: TravelTx = {
-      account, bank: r.source === 'mono' ? 'mono' : 'sparebank', date: r.date, key: merchantKeyOf(r),
+      account, bookedOnly: isBookedOnly(r), date: r.date, key: merchantKeyOf(r),
       categoryId: r.categoryId, categorySource: r.categorySource, categoryType: r.category.type, categoryLocked: r.category.lockedFromModes,
       isTransfer: false,
     };
     if (!decideTravel(trip, tx, known)) continue;
     out.push({
       id: r.id, date: r.date, amount: r.amount, merchant: (r.monoMerchant ?? r.merchantText ?? r.details).replace(/\s+/g, ' ').trim(),
-      account, categoryId: r.categoryId, categoryName: r.category.name, categorySource: r.categorySource!,
+      account, categoryId: r.categoryId, categoryName: r.category.name, categorySource: r.categorySource!, bookedOnly: tx.bookedOnly,
     });
   }
   return out;

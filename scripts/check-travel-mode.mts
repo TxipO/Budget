@@ -14,6 +14,7 @@ import * as previewRoute from '../src/app/api/trips/[id]/preview/route';
 import * as applyRoute from '../src/app/api/trips/[id]/apply/route';
 import { ingestStatementItem } from '../src/lib/monoIngest';
 import { ingestTransaction } from '../src/lib/sparebankIngest';
+import { parseSeen, sbSeenKey } from '../src/lib/purchaseDate';
 
 // Refuse to touch a non-local DB (.env points at production). A shell DATABASE_URL wins, as with Prisma;
 // otherwise every file Prisma reads (prisma/.env, .env) must be local. Imports above only build the client, no query.
@@ -51,6 +52,10 @@ let handEdited: number | null = null; // simulated hand edit; always put back, e
 const FX_KEY = 'fxRate:980:578';
 const fxBefore = await prisma.appSetting.findUnique({ where: { key: FX_KEY } });
 await prisma.appSetting.upsert({ where: { key: FX_KEY }, update: { value: JSON.stringify({ rate: 0.25, fetchedAt: Date.now() }) }, create: { key: FX_KEY, value: JSON.stringify({ rate: 0.25, fetchedAt: Date.now() }) } });
+
+// Reservations the SpareBank ingest dates purchases from. Restored in `finally`.
+const SEEN_KEY = sbSeenKey(2);
+const seenBefore = await prisma.appSetting.findUnique({ where: { key: SEEN_KEY } });
 
 try {
   // --- create ---
@@ -114,14 +119,14 @@ try {
   const fallbackId = await cat('Незрозуміло'), foodId = await cat('Їжа'), medId = await cat('Медицина');
   const day = (s: string) => new Date(`${s}T00:00:00Z`);
   const live = (o: Partial<Parameters<typeof travelOverride>[0]> = {}) => travelOverride({
-    householdId: HOUSEHOLD, account: 'mono:2', bank: 'mono', date: day('2026-11-22'), key: 'sklep nowy warszawa 77',
+    householdId: HOUSEHOLD, account: 'mono:2', bookedOnly: false, date: day('2026-11-22'), key: 'sklep nowy warszawa 77',
     guess: { categoryId: fallbackId, source: 'fallback' }, ...o,
   });
   const hit = await live();
   assert.deepStrictEqual(hit, { categoryId: travelId, tripId, prevCategoryId: fallbackId, prevSource: 'fallback' });
   assert.strictEqual(await live({ key: 'joker balestrand', guess: { categoryId: foodId, source: 'keyword' } }), null, 'known merchant');
   assert.strictEqual(await live({ account: 'mono:1' }), null, 'account not in the trip');
-  assert.strictEqual(await live({ account: 'sb:2', bank: 'sparebank' }), null, 'pool account not in the trip');
+  assert.strictEqual(await live({ account: 'sb:2', bookedOnly: true }), null, 'pool account not in the trip');
   assert.strictEqual(await live({ guess: { categoryId: foodId, source: 'rule' } }), null, 'rule tier is never overridden');
   assert.strictEqual(await live({ guess: { categoryId: foodId, source: 'history-amount' } }), null);
   assert.strictEqual(await live({ guess: { categoryId: medId, source: 'mcc' } }), null, 'locked category');
@@ -129,10 +134,11 @@ try {
   assert.strictEqual(await live({ key: '' }), null, 'no merchant text');
   assert.strictEqual(await live({ date: day('2026-11-25') }), null, 'mono after the end date');
   assert.strictEqual(await live({ date: day('2026-11-18') }), null, 'before the start date');
-  assert.ok(await live({ account: 'sb:1', bank: 'sparebank', date: day('2026-11-27') }), 'sparebank books up to 3 days late');
-  assert.strictEqual(await live({ account: 'sb:1', bank: 'sparebank', date: day('2026-11-28') }), null);
-  assert.ok(await findActiveTripFor(HOUSEHOLD, 'sb:1', day('2026-11-27'), 'sparebank'));
-  assert.strictEqual(await findActiveTripFor(HOUSEHOLD, 'mono:2', day('2026-11-27'), 'mono'), null);
+  assert.ok(await live({ account: 'sb:1', bookedOnly: true, date: day('2026-11-27') }), 'sparebank books up to 3 days late');
+  assert.strictEqual(await live({ account: 'sb:1', bookedOnly: false, date: day('2026-11-27') }), null, 'a known purchase date gets no tolerance');
+  assert.strictEqual(await live({ account: 'sb:1', bookedOnly: true, date: day('2026-11-28') }), null);
+  assert.ok(await findActiveTripFor(HOUSEHOLD, 'sb:1', day('2026-11-27'), true));
+  assert.strictEqual(await findActiveTripFor(HOUSEHOLD, 'mono:2', day('2026-11-27'), false), null);
   // --- the real ingest paths, new rows (webhook-shaped Mono item, SpareBank item) ---
   const monoItem = (id: string, description: string, mcc: number) => ({ id, time: Date.UTC(2026, 10, 22, 12) / 1000, description, mcc, amount: -123457, currencyCode: 980 });
   const sbItem = (text: string, amount: string, date: string) => ({ transaction_amount: { amount, currency: 'NOK' }, credit_debit_indicator: 'DBIT', booking_date: date, status: 'BOOK', remittance_information: [text] });
@@ -159,6 +165,19 @@ try {
   assert.strictEqual((await ingestTransaction(2, HOUSEHOLD, sbItem('SKLEP NOWY TEST 77', '91.37', '2026-11-26'), 1, new Map())).status, 'skipped_duplicate');
   assert.strictEqual((await rowOf({ id: s1.id })).categorySource, 'travel');
 
+  // the reservation gives the purchase date: it decides the trip, the dedup key stays on the booking date
+  const reserved = (text: string, nok: number, date: string) => ({ text, nok, time: day(date).getTime() / 1000 });
+  const seeded = JSON.stringify({ items: [reserved('SKLEP REZERW TEST 78', 77.31, '2026-11-23'), reserved('SKLEP REZERW TEST 79', 78.42, '2026-11-25')], fetchedAt: 0 });
+  await prisma.appSetting.upsert({ where: { key: SEEN_KEY }, update: { value: seeded }, create: { key: SEEN_KEY, value: seeded } });
+  const storedOf = (id: number) => prisma.transaction.findUniqueOrThrow({ where: { id }, select: { date: true, sbTransactionId: true, tripId: true } });
+  for (const [text, amount, date, trips] of [['SKLEP REZERW TEST 78', '77.31', '2026-11-23', tripId], ['SKLEP REZERW TEST 79', '78.42', '2026-11-25', null]] as const) {
+    const s = await ingestTransaction(2, HOUSEHOLD, sbItem(text, amount, '2026-11-26'), 1, new Map());
+    assert.strictEqual(s.status, 'created'); testRowIds.push(s.id!);
+    const row = await storedOf(s.id!);
+    assert.deepStrictEqual([row.date.toISOString().slice(0, 10), row.sbTransactionId!.split('|')[1], row.tripId], [date, '2026-11-26', trips]);
+  }
+  assert.deepStrictEqual(parseSeen((await prisma.appSetting.findUnique({ where: { key: SEEN_KEY } }))?.value).items, [], 'reservations consumed');
+
   // open-ended trip ("поки не вимкну") + "Завершити"
   await prisma.trip.update({ where: { id: tripId }, data: { endDate: null } });
   assert.ok(await live({ date: day('2026-12-30') }), 'open trip has no end');
@@ -182,6 +201,7 @@ try {
   // rows created by the ingest checks above go back to what the guess had said
   assert.deepStrictEqual(await rowOf({ id: testRowIds[0] }), { id: testRowIds[0], categoryId: foodId, categorySource: 'mcc', tripId: null, tripPrevCategoryId: null, tripPrevCategorySource: null });
   assert.deepStrictEqual(await rowOf({ id: testRowIds[3] }), { id: testRowIds[3], categoryId: fallbackId, categorySource: 'fallback', tripId: null, tripPrevCategoryId: null, tripPrevCategorySource: null });
+  assert.deepStrictEqual(await rowOf({ id: testRowIds[5] }), { id: testRowIds[5], categoryId: fallbackId, categorySource: 'fallback', tripId: null, tripPrevCategoryId: null, tripPrevCategorySource: null });
   await prisma.transaction.deleteMany({ where: { id: { in: testRowIds } } });
   testRowIds.length = 0;
   assert.strictEqual((await snapshot()).size, before.size);
@@ -192,6 +212,8 @@ try {
   if (testRowIds.length) await prisma.transaction.deleteMany({ where: { id: { in: testRowIds } } });
   if (fxBefore) await prisma.appSetting.update({ where: { key: FX_KEY }, data: { value: fxBefore.value } });
   else await prisma.appSetting.deleteMany({ where: { key: FX_KEY } });
+  if (seenBefore) await prisma.appSetting.upsert({ where: { key: SEEN_KEY }, update: { value: seenBefore.value }, create: { key: SEEN_KEY, value: seenBefore.value } });
+  else await prisma.appSetting.deleteMany({ where: { key: SEEN_KEY } });
   if (tripId !== null) await tripRoute.DELETE(call('DELETE', `/api/trips/${tripId}`), ctx(tripId));
   await prisma.$disconnect();
 }
