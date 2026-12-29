@@ -860,6 +860,8 @@ select.input-field option {
 .set-pref { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; padding: 6px 0; cursor: pointer; border-bottom: 1px solid var(--c-line); }
 .set-pref:last-child { border-bottom: 0; }
 /* Bank connections card: quiet rows, settings in a panel under the row, problems always visible. */
+.bank-ch { flex-wrap: wrap; }
+.bank-ch h2 { white-space: normal; }
 .bank-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 24px 32px; align-items: start; }
 .bank-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; min-height: 40px; margin-bottom: 4px; font-size: 15px; font-weight: 700; color: var(--c-text); overflow-wrap: anywhere; }
 .bank-block { padding: 6px 0; }

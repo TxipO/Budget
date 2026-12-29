@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import { Plus, Trash2, Upload, CheckCircle, Sun, Moon, Landmark, Pencil, UserPlus, AlertTriangle, Lock, ChevronDown, RefreshCw } from 'lucide-react';
+import { Plus, Trash2, Upload, CheckCircle, Sun, Moon, Pencil, UserPlus, AlertTriangle, Lock, ChevronDown, RefreshCw } from 'lucide-react';
 import { CATEGORY_PALETTE, plural } from '@/lib/utils';
 import { useCurrency } from '@/lib/useCurrency';
 import { toast } from '@/lib/toast';
@@ -79,6 +79,8 @@ export default function SettingsPage() {
   // The one open panel in the bank card: mono-<userId>, sb-<userId> or acc-<accountId>.
   const [bankOpen, setBankOpen] = useState<string | null>(null);
   const toggleBank = (key: string) => setBankOpen(open => open === key ? null : key);
+  const [syncingAll, setSyncingAll] = useState(false);
+  const [syncAllIssues, setSyncAllIssues] = useState<string[]>([]);
 
   // Which bank is picked in the not-yet-connected dropdown, per user — only
   // relevant before a connection exists; once connected, the row just shows
@@ -462,6 +464,91 @@ export default function SettingsPage() {
     } catch {
       toast('Помилка з’єднання', 'error');
     }
+  }
+
+  // An expired SpareBank consent needs BankID first, so it does not count.
+  const canSyncAll = monoStatus.some(m => m.connected) || sbStatus.some(s => s.connected && !s.expired);
+  const anySyncing = syncingAll || monoSyncing !== null || sbSyncing !== null || sbBalanceRefreshing !== null;
+
+  // Transactions + balances of every bank, one at a time (the banks throttle bursts); one failure never stops the rest.
+  async function syncAll() {
+    if (anySyncing) return;
+    setSyncingAll(true);
+    setSyncAllIssues([]);
+    let created = 0;
+    const issues: string[] = [];
+    const post = async (url: string, userId: number) => {
+      const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ userId }) });
+      return { res, data: await res.json().catch(() => null) };
+    };
+    const limited = (status?: number) => status === 429 ? ' (банк тимчасово обмежив запити)' : '';
+
+    for (const u of users) {
+      if (monoStatus.some(m => m.userId === u.id && m.connected)) {
+        const bank = `${u.name}, Monobank`;
+        setMonoSyncing(u.id);
+        try {
+          const { res, data } = await post('/api/monobank/sync', u.id);
+          if (!res.ok) issues.push(`${bank}: ${data?.error || 'помилка синхронізації'}`);
+          else {
+            created += data.created;
+            if (!data.balance.ok) issues.push(`${bank}: транзакції оновлено, баланс ні${limited(data.balance.status)}`);
+          }
+        } catch {
+          issues.push(`${bank}: помилка з’єднання`);
+        }
+        setMonoSyncing(null);
+      }
+
+      const sb = sbStatus.find(m => m.userId === u.id);
+      if (sb?.connected && !sb.expired) {
+        const bank = `${u.name}, SpareBank 1`;
+        const fromBank = sb.accounts.filter(a => !a.manual);
+        // The sync refreshes balances of synced accounts only; the rest need their own call.
+        const unsynced = fromBank.filter(a => !a.syncEnabled).map(a => a.id);
+        let synced = false;
+        let rateLimited = false;
+        setSbSyncing(u.id);
+        if (fromBank.some(a => a.syncEnabled)) {
+          try {
+            const { res, data } = await post('/api/sparebank/sync', u.id);
+            if (!res.ok) {
+              rateLimited = res.status === 429;
+              issues.push(`${bank}: ${data?.error || 'помилка синхронізації'}`);
+            } else {
+              synced = true;
+              created += data.created;
+              if (data.warning) issues.push(`${bank}: ${data.warning}`);
+              const failed: { ok: boolean; status?: number }[] = data.balances.filter((b: { ok: boolean }) => !b.ok);
+              if (failed.length) issues.push(`${bank}: транзакції оновлено, баланс ні${limited(failed.find(b => b.status === 429)?.status)}`);
+            }
+          } catch {
+            issues.push(`${bank}: помилка з’єднання`);
+          }
+        }
+        if (unsynced.length && !rateLimited) {
+          try {
+            const { res, data } = await post('/api/sparebank/refresh-balances', u.id);
+            if (!res.ok) issues.push(`${bank}: ${data?.error || 'помилка оновлення балансів'}`);
+            // Only the unsynced rows: the route also returns hand-added accounts, which never have a bank balance.
+            else if (data.results.some((r: { accountId: number; amount: number | null }) => unsynced.includes(r.accountId) && r.amount === null)) {
+              issues.push(`${bank}: ${synced ? 'транзакції оновлено, баланс ні' : 'баланс не оновився'}`);
+            }
+          } catch {
+            issues.push(`${bank}: помилка з’єднання`);
+          }
+        }
+        setSbSyncing(null);
+      }
+    }
+
+    setSyncAllIssues(Array.from(new Set(issues)));
+    setSyncingAll(false);
+    if (created > 0) toast(`Додано транзакцій: ${created}`);
+    else if (issues.length === 0) toast('Усе оновлено, нових транзакцій немає');
+    else toast('Не всі банки оновилися', 'error');
+    loadMonoStatus();
+    loadSbStatus();
   }
 
   function loadCats() {
@@ -884,9 +971,14 @@ export default function SettingsPage() {
           user. Healthy banks are one quiet row each; settings open below the
           row, problems are always visible under it. */}
         <section className="d-card d-pane d-rise" style={vars({ '--i': 4 })}>
-          <div className="d-ch">
+          <div className="d-ch bank-ch">
             <h2>Банківське підключення</h2>
-            <span className="d-chip or"><Landmark size={18} /></span>
+            {canSyncAll && (
+              <button type="button" className="d-btn sm" disabled={anySyncing} onClick={syncAll} title="Транзакції й баланси всіх банків">
+                <RefreshCw size={16} className={syncingAll ? 'spin' : undefined} />
+                {syncingAll ? 'Синхронізація…' : 'Синхронізувати все'}
+              </button>
+            )}
           </div>
         {/* Auto-categorization health — the LLM tier (Groq) sat silently dead
             for an unknown stretch of time on 2026-09-15 (retired model +
@@ -899,6 +991,15 @@ export default function SettingsPage() {
             <div>Авто-категоризація (Groq): не спрацювала жодного разу за {llmStatus.lookbackDays} {plural(llmStatus.lookbackDays, "день", "дні", "днів")}, хоча {llmStatus.fallbackCount} {plural(llmStatus.fallbackCount, "транзакція впала", "транзакції впали", "транзакцій впали")} в "Незрозуміло" — перевірте GROQ_API_KEY</div>
           </div>
         )}
+        {/* Always mounted so screen readers announce lines added later. */}
+        <div role="status" style={{ marginBottom: syncAllIssues.length ? 12 : 0 }}>
+          {syncAllIssues.map(issue => (
+            <div key={issue} className="bank-alert">
+              <AlertTriangle size={14} />
+              <div>{issue}</div>
+            </div>
+          ))}
+        </div>
         <div className="bank-grid">
           {users.map(u => {
             const mono = monoStatus.find(m => m.userId === u.id);
@@ -956,7 +1057,7 @@ export default function SettingsPage() {
                         <ChevronDown size={16} />
                       </button>
                       <button
-                        type="button" className="d-round ghost" disabled={monoSyncing === u.id} onClick={() => syncMono(u.id)}
+                        type="button" className="d-round ghost" disabled={syncingAll || monoSyncing === u.id} onClick={() => syncMono(u.id)}
                         title="Синхронізувати Monobank" aria-label={`Синхронізувати Monobank, ${u.name}`}
                       >
                         <RefreshCw size={16} className={monoSyncing === u.id ? 'spin' : undefined} />
@@ -1032,7 +1133,7 @@ export default function SettingsPage() {
                       </button>
                       {!sb.expired && (
                         <button
-                          type="button" className="d-round ghost" disabled={sbSyncing === u.id} onClick={() => syncSb(u.id)}
+                          type="button" className="d-round ghost" disabled={syncingAll || sbSyncing === u.id} onClick={() => syncSb(u.id)}
                           title="Синхронізувати SpareBank 1" aria-label={`Синхронізувати SpareBank 1, ${u.name}`}
                         >
                           <RefreshCw size={16} className={sbSyncing === u.id ? 'spin' : undefined} />
@@ -1081,7 +1182,7 @@ export default function SettingsPage() {
                         {/* Reconnect is always available while connected (e.g. to share a newly opened account); same flow as after expiry (where the alert above offers it), and a reconnect keeps sbTransactionId keys because the endpoint keeps the account rows. */}
                         {!sb.expired && (
                           <div className="bank-btns">
-                            <button className="d-btn sm" disabled={sbBalanceRefreshing === u.id} onClick={() => refreshSbBalances(u.id)}>
+                            <button className="d-btn sm" disabled={syncingAll || sbBalanceRefreshing === u.id} onClick={() => refreshSbBalances(u.id)}>
                               {sbBalanceRefreshing === u.id ? 'Оновлення…' : 'Оновити баланси'}
                             </button>
                             <button className="d-btn sm" disabled={sbConnecting === u.id} onClick={() => connectSb(u.id)}>
