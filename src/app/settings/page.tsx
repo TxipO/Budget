@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import { Plus, Trash2, Upload, CheckCircle, Sun, Moon, Landmark, Pencil, UserPlus, AlertTriangle, Lock } from 'lucide-react';
+import { Plus, Trash2, Upload, CheckCircle, Sun, Moon, Landmark, Pencil, UserPlus, AlertTriangle, Lock, ChevronDown, RefreshCw } from 'lucide-react';
 import { CATEGORY_PALETTE, plural } from '@/lib/utils';
 import { useCurrency } from '@/lib/useCurrency';
 import { toast } from '@/lib/toast';
@@ -27,13 +27,17 @@ function fmtBalance(amount: number, currency: string | null): string {
 const vars = (o: Record<string, string | number>) => o as CSSProperties;
 
 function BalanceAge({ fetchedAt }: { fetchedAt: string | null }) {
-  if (!fetchedAt) return null;
+  if (!fetchedAt) return <span>баланс ще не завантажено</span>;
   const t = new Date(fetchedAt);
   const stale = Date.now() - t.getTime() > BALANCE_STALE_MS;
-  const when = t.toLocaleString('uk-UA', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).replace(',', '');
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  const day = t.toDateString() === new Date().toDateString() ? 'сьогодні'
+    : t.toDateString() === yesterday.toDateString() ? 'вчора'
+    : t.toLocaleDateString('uk-UA', { day: '2-digit', month: '2-digit' });
   return (
-    <span style={{ fontSize: 12, color: stale ? 'var(--c-warn-text)' : 'var(--c-text-muted)' }}>
-      {stale ? 'застарілий · ' : ''}оновлено {when}
+    <span style={{ color: stale ? 'var(--c-warn-text)' : 'var(--c-text-muted)' }}>
+      {stale ? 'застарілий · ' : ''}оновлено {day} о {t.toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' })}
     </span>
   );
 }
@@ -66,13 +70,15 @@ export default function SettingsPage() {
   const [sbSyncing, setSbSyncing] = useState<number | null>(null);
   const [sbBalanceRefreshing, setSbBalanceRefreshing] = useState<number | null>(null); // userId
   const [sbAccountToggling, setSbAccountToggling] = useState<number | null>(null); // accountId
-  const [sbEditingLabelId, setSbEditingLabelId] = useState<number | null>(null); // accountId
   const [sbLabelInput, setSbLabelInput] = useState('');
   const [sbSavingLabel, setSbSavingLabel] = useState(false);
   // "Рахунок, якого банк не показує" form (PUT /api/sparebank/account), one open at a time, keyed by userId.
   const [sbManualFor, setSbManualFor] = useState<number | null>(null);
   const [sbManual, setSbManual] = useState({ accountNumber: '', label: '', categoryId: '', openingBalance: '' });
   const [sbManualBusy, setSbManualBusy] = useState(false);
+  // The one open panel in the bank card: mono-<userId>, sb-<userId> or acc-<accountId>.
+  const [bankOpen, setBankOpen] = useState<string | null>(null);
+  const toggleBank = (key: string) => setBankOpen(open => open === key ? null : key);
 
   // Which bank is picked in the not-yet-connected dropdown, per user — only
   // relevant before a connection exists; once connected, the row just shows
@@ -434,7 +440,7 @@ export default function SettingsPage() {
         body: JSON.stringify({ accountId, label }),
       });
       if (!res.ok) { toast('Не вдалося зберегти назву', 'error'); return; }
-      setSbEditingLabelId(null);
+      toast('Назву збережено');
       loadSbStatus();
     } catch {
       toast('Помилка з’єднання', 'error');
@@ -874,35 +880,26 @@ export default function SettingsPage() {
       <div className="set-group" role="group" aria-labelledby="set-g-bank">
         <p className="set-grp" id="set-g-bank">Банки та імпорт</p>
 
-      {/* Bank connections — Monobank + SpareBank 1 merged into one card with
-          a per-user bank picker, instead of two separate cards each user had
-          to check. Once a user is connected to either bank, the picker goes
-          away and just shows that connection's status/sync/disconnect. */}
+      {/* Bank connections — Monobank + SpareBank 1 in one card, a column per
+          user. Healthy banks are one quiet row each; settings open below the
+          row, problems are always visible under it. */}
         <section className="d-card d-pane d-rise" style={vars({ '--i': 4 })}>
           <div className="d-ch">
             <h2>Банківське підключення</h2>
             <span className="d-chip or"><Landmark size={18} /></span>
           </div>
-          <p className="d-note" style={{ marginBottom: 12 }}>
-            Monobank — токен зі свого кабінету на{' '}
-            <a href="https://api.monobank.ua/" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--c-accent-text)' }}>
-              api.monobank.ua
-            </a>
-            . SpareBank 1 Sogn og Fjordane — підключення веде на сторінку входу банку (BankID), токен не потрібен.
-          </p>
         {/* Auto-categorization health — the LLM tier (Groq) sat silently dead
             for an unknown stretch of time on 2026-09-15 (retired model +
             empty prod API key), both failures shaped so nothing ever showed
             an error. This surfaces that class of failure here instead of
-            only in a script someone has to remember to run. */}
-        {llmStatus && llmStatus.status !== 'unknown' && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, marginBottom: 16, color: llmStatus.status === 'alive' ? 'var(--c-pos-text)' : 'var(--c-accent-text)' }}>
-            {llmStatus.status === 'alive'
-              ? <><CheckCircle size={13} /> Авто-категоризація (Groq): працює — {llmStatus.llmCount} {plural(llmStatus.llmCount, "рішення", "рішення", "рішень")} за {llmStatus.lookbackDays} {plural(llmStatus.lookbackDays, "день", "дні", "днів")}</>
-              : <><AlertTriangle size={13} /> Авто-категоризація (Groq): не спрацювала жодного разу за {llmStatus.lookbackDays} {plural(llmStatus.lookbackDays, "день", "дні", "днів")}, хоча {llmStatus.fallbackCount} {plural(llmStatus.fallbackCount, "транзакція впала", "транзакції впали", "транзакцій впали")} в "Незрозуміло" — перевірте GROQ_API_KEY</>}
+            only in a script someone has to remember to run. Healthy = silent. */}
+        {llmStatus?.status === 'dead' && (
+          <div className="bank-alert" style={{ padding: 0, marginBottom: 16 }}>
+            <AlertTriangle size={14} />
+            <div>Авто-категоризація (Groq): не спрацювала жодного разу за {llmStatus.lookbackDays} {plural(llmStatus.lookbackDays, "день", "дні", "днів")}, хоча {llmStatus.fallbackCount} {plural(llmStatus.fallbackCount, "транзакція впала", "транзакції впали", "транзакцій впали")} в "Незрозуміло" — перевірте GROQ_API_KEY</div>
           </div>
         )}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div className="bank-grid">
           {users.map(u => {
             const mono = monoStatus.find(m => m.userId === u.id);
             const sb = sbStatus.find(m => m.userId === u.id);
@@ -917,10 +914,18 @@ export default function SettingsPage() {
             ];
             const isAdding = addingBank[u.id] ?? false;
             const choice = remainingBanks.length === 1 ? remainingBanks[0] : (bankChoice[u.id] ?? remainingBanks[0]);
+
+            const monoKey = `mono-${u.id}`;
+            const sbKey = `sb-${u.id}`;
+            const cards = monoCards[u.id];
+            const broken = !!mono?.lastSyncError && /invalid 'account'|не знайдено/.test(mono.lastSyncError);
+            const showMonoBalance = mono?.balanceAmount != null && !mono.lastSyncError?.includes('не знайдено');
+            // Oldest of the synced accounts: a fresh one must not hide a stale one.
+            const sbFetchedAt = sb?.accounts.filter(a => !a.manual && a.syncEnabled).map(a => a.balanceFetchedAt).filter(Boolean).sort()[0] ?? null;
             return (
-              <div key={u.id} style={{ borderTop: '1px solid var(--c-line)', paddingTop: 14 }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-                  <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--c-text-sec)' }}>{u.name}</span>
+              <div key={u.id}>
+                <div className="bank-head">
+                  <span>{u.name}</span>
                   {remainingBanks.length > 0 && !isAdding && (
                     <button
                       className="d-btn sm"
@@ -936,285 +941,295 @@ export default function SettingsPage() {
                   )}
                 </div>
 
-                {monoConnected && (
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
-                    <span style={{ fontSize: 12, color: 'var(--c-text-sub)' }}>Monobank</span>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                      {mono?.lastSyncError ? (
-                        <span style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, color: 'var(--c-accent-text)' }}>
-                          <AlertTriangle size={13} /> Помилка синхронізації
-                        </span>
-                      ) : (
-                        <span style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, color: 'var(--c-pos-text)' }}>
-                          <CheckCircle size={13} /> Підключено
-                        </span>
-                      )}
+                {monoConnected && mono && (
+                  <div className="bank-block">
+                    <div className="bank-row">
                       <button
-                        className="d-btn sm"
-                        disabled={monoSyncing === u.id} onClick={() => syncMono(u.id)}
+                        type="button" className="bank-disc"
+                        aria-expanded={bankOpen === monoKey} aria-controls={bankOpen === monoKey ? `bank-${monoKey}` : undefined}
+                        onClick={() => toggleBank(monoKey)}
                       >
-                        {monoSyncing === u.id ? 'Синхронізація…' : 'Синхронізувати'}
+                        <b>Monobank</b>
+                        {/* Account currency (UAH), not the household's. */}
+                        {showMonoBalance && <b className="bank-amt">{fmtBalance(mono.balanceAmount!, mono.balanceCurrency)}</b>}
+                        <small><BalanceAge fetchedAt={showMonoBalance ? mono.balanceFetchedAt : null} /></small>
+                        <ChevronDown size={16} />
                       </button>
-                      <button className="d-btn sm" onClick={() => disconnectMono(u.id, u.name)}>
-                        Відключити
+                      <button
+                        type="button" className="d-round ghost" disabled={monoSyncing === u.id} onClick={() => syncMono(u.id)}
+                        title="Синхронізувати Monobank" aria-label={`Синхронізувати Monobank, ${u.name}`}
+                      >
+                        <RefreshCw size={16} className={monoSyncing === u.id ? 'spin' : undefined} />
                       </button>
                     </div>
-                  </div>
-                )}
-                {monoConnected && mono?.lastSyncError && (
-                  <div style={{ marginTop: 4, fontSize: 12, color: 'var(--c-accent-text)' }}>
-                    Не вдається отримати виписку — {mono.lastSyncError}
-                    {!mono.lastSyncError.includes('перепідключіть') && ' Якщо не минає — відключіть і підключіть Monobank знову.'}
-                  </div>
-                )}
-                {monoConnected && (
-                  // Account currency (UAH), not the household's — own line so it
-                  // wraps under the buttons instead of widening the row at 360px.
-                  <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: '2px 8px', marginTop: 4, fontSize: 12 }}>
-                    {mono?.balanceAmount != null && !mono.lastSyncError?.includes('не знайдено') ? (
-                      <>
-                        <span style={{ color: 'var(--c-text-sec)' }}>Баланс: {fmtBalance(mono.balanceAmount, mono.balanceCurrency)}</span>
-                        <BalanceAge fetchedAt={mono.balanceFetchedAt} />
-                      </>
-                    ) : (
-                      <span style={{ color: 'var(--c-text-muted)' }}>Баланс: ще не завантажено</span>
+
+                    {mono.lastSyncError && (
+                      <div className="bank-alert">
+                        <AlertTriangle size={14} />
+                        <div>
+                          <span>
+                            Не вдається отримати виписку — {mono.lastSyncError}
+                            {!mono.lastSyncError.includes('перепідключіть') && ' Якщо не минає — відключіть і підключіть Monobank знову.'}
+                          </span>
+                          {broken && <span>Картку, з якої беруться транзакції, треба вибрати знову.</span>}
+                          {broken && !(bankOpen === monoKey && cards) && (
+                            <button className="d-btn sm" disabled={monoCardBusy === u.id} onClick={() => { setBankOpen(monoKey); loadMonoCards(u.id); }}>
+                              {monoCardBusy === u.id ? 'Завантаження…' : 'Вибрати картку'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {bankOpen === monoKey && (
+                      <div id={`bank-${monoKey}`} className="bank-panel">
+                        {!cards ? (
+                          <div className="bank-btns">
+                            <span>Картка: {mono.balanceCurrency ?? '—'}</span>
+                            <button className="d-btn sm" disabled={monoCardBusy === u.id} onClick={() => loadMonoCards(u.id)}>
+                              {monoCardBusy === u.id ? 'Завантаження…' : 'Змінити картку'}
+                            </button>
+                          </div>
+                        ) : (
+                          <>
+                            <select
+                              className="input-field" aria-label="Картка Monobank"
+                              value={monoCardPick[u.id] ?? ''} onChange={e => setMonoCardPick(prev => ({ ...prev, [u.id]: e.target.value }))}
+                            >
+                              {cards.map(a => (
+                                <option key={a.id} value={a.id}>
+                                  {a.type} {a.currency}{a.maskedPan ? ` ••${a.maskedPan}` : ''} — {fmtBalance(a.balance, a.currency)}{a.isCurrent ? ' (поточна)' : ''}
+                                </option>
+                              ))}
+                            </select>
+                            <div className="bank-btns">
+                              <button className="d-btn sm" disabled={monoCardBusy === u.id || !monoCardPick[u.id]} onClick={() => saveMonoCard(u.id)}>
+                                {monoCardBusy === u.id ? 'Збереження…' : 'Зберегти'}
+                              </button>
+                              <button className="d-btn sm" onClick={() => setMonoCards(prev => { const { [u.id]: _drop, ...rest } = prev; return rest; })}>Скасувати</button>
+                            </div>
+                          </>
+                        )}
+                        <div className="bank-btns">
+                          <button className="d-btn sm neg" onClick={() => disconnectMono(u.id, u.name)}>Відключити</button>
+                        </div>
+                      </div>
                     )}
                   </div>
                 )}
-                {monoConnected && (() => {
-                  const cards = monoCards[u.id];
-                  const broken = !!mono?.lastSyncError && /invalid 'account'|не знайдено/.test(mono.lastSyncError);
-                  return (
-                    <div style={{ marginTop: 6, fontSize: 12, ...(broken ? { padding: '8px 10px', borderRadius: 8, border: '1px solid var(--c-accent-text)', color: 'var(--c-accent-text)' } : {}) }}>
-                      {broken && <div style={{ marginBottom: 6 }}><AlertTriangle size={13} style={{ verticalAlign: -2 }} /> Картку, з якої беруться транзакції, треба вибрати знову.</div>}
-                      {!cards ? (
-                        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '0 8px' }}>
-                          <span style={{ color: broken ? undefined : 'var(--c-text-muted)' }}>Картка: {mono?.balanceCurrency ?? '—'}</span>
-                          <button className="d-btn sm" disabled={monoCardBusy === u.id} onClick={() => loadMonoCards(u.id)}>
-                            {monoCardBusy === u.id ? 'Завантаження…' : broken ? 'Вибрати картку' : 'змінити'}
-                          </button>
-                        </div>
-                      ) : (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                          <select
-                            className="input-field" style={{ minHeight: 44, fontSize: 14 }} aria-label="Картка Monobank"
-                            value={monoCardPick[u.id] ?? ''} onChange={e => setMonoCardPick(prev => ({ ...prev, [u.id]: e.target.value }))}
-                          >
-                            {cards.map(a => (
-                              <option key={a.id} value={a.id}>
-                                {a.type} {a.currency}{a.maskedPan ? ` ••${a.maskedPan}` : ''} — {fmtBalance(a.balance, a.currency)}{a.isCurrent ? ' (поточна)' : ''}
-                              </option>
-                            ))}
-                          </select>
-                          <div style={{ display: 'flex', gap: 8 }}>
-                            <button className="d-btn sm" disabled={monoCardBusy === u.id || !monoCardPick[u.id]} onClick={() => saveMonoCard(u.id)}>
-                              {monoCardBusy === u.id ? 'Збереження…' : 'Зберегти'}
-                            </button>
-                            <button className="d-btn sm" onClick={() => setMonoCards(prev => { const { [u.id]: _drop, ...rest } = prev; return rest; })}>Скасувати</button>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })()}
 
                 {sbConnected && sb && (
-                  <div>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
-                      <span style={{ fontSize: 12, color: 'var(--c-text-sub)' }}>SpareBank 1</span>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                        {sb.expired ? (
-                          <span style={{ fontSize: 12, color: 'var(--c-accent-text)' }}>Доступ прострочено</span>
-                        ) : (
-                          <span style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, color: 'var(--c-pos-text)' }}>
-                            <CheckCircle size={13} /> Підключено
-                          </span>
-                        )}
-                        {sb.expired ? (
-                          <button
-                            className="d-btn sm"
-                            disabled={sbConnecting === u.id} onClick={() => connectSb(u.id)}
-                          >
+                  <div className="bank-block">
+                    <div className="bank-row">
+                      <button
+                        type="button" className="bank-disc"
+                        aria-expanded={bankOpen === sbKey} aria-controls={bankOpen === sbKey ? `bank-${sbKey}` : undefined}
+                        onClick={() => toggleBank(sbKey)}
+                      >
+                        <b>SpareBank 1</b>
+                        <small><BalanceAge fetchedAt={sbFetchedAt} /></small>
+                        <ChevronDown size={16} />
+                      </button>
+                      {!sb.expired && (
+                        <button
+                          type="button" className="d-round ghost" disabled={sbSyncing === u.id} onClick={() => syncSb(u.id)}
+                          title="Синхронізувати SpareBank 1" aria-label={`Синхронізувати SpareBank 1, ${u.name}`}
+                        >
+                          <RefreshCw size={16} className={sbSyncing === u.id ? 'spin' : undefined} />
+                        </button>
+                      )}
+                    </div>
+
+                    {sb.expired && (
+                      <div className="bank-alert">
+                        <AlertTriangle size={14} />
+                        <div>
+                          <span>Доступ прострочено</span>
+                          <button className="d-btn sm" disabled={sbConnecting === u.id} onClick={() => connectSb(u.id)}>
                             {sbConnecting === u.id ? 'Перенаправлення…' : 'Перепідключити'}
                           </button>
-                        ) : (
-                          <>
-                            {/* Reconnect is always available while connected (e.g. to share a newly opened account); same flow as after expiry, and a reconnect keeps sbTransactionId keys because the endpoint keeps the account rows. */}
-                            <button
-                              className="d-btn sm"
-                              disabled={sbConnecting === u.id} onClick={() => connectSb(u.id)}
-                            >
-                              {sbConnecting === u.id ? 'Перенаправлення…' : 'Перепідключити'}
-                            </button>
-                            <button
-                              className="d-btn sm"
-                              disabled={sbBalanceRefreshing === u.id} onClick={() => refreshSbBalances(u.id)}
-                            >
+                        </div>
+                      </div>
+                    )}
+                    {!sb.expired && sb.autoSync && sb.autoSyncFailCount > 0 && (
+                      <div className="bank-alert">
+                        <AlertTriangle size={14} />
+                        <div>{`Востаннє успішно: ${sb.lastAutoSyncOkAt ? new Date(sb.lastAutoSyncOkAt).toLocaleString('uk-UA') : 'ще ніколи'}. Не вдалось ${sb.autoSyncFailCount} ${plural(sb.autoSyncFailCount, "раз", "рази", "разів")} поспіль${sb.lastSyncError ? `: ${sb.lastSyncError}` : ''}`}</div>
+                      </div>
+                    )}
+
+                    {bankOpen === sbKey && (
+                      <div id={`bank-${sbKey}`} className="bank-panel">
+                        {!sb.expired && (
+                          <label className="bank-check">
+                            <input
+                              type="checkbox"
+                              checked={sb.autoSync}
+                              disabled={sbAutoSyncToggling === u.id}
+                              onChange={e => toggleSbAutoSync(u.id, e.target.checked)}
+                            />
+                            <span>
+                              Автосинхронізація приблизно двічі на добу
+                              {sb.autoSync && !(sb.autoSyncFailCount > 0) && (
+                                <span className="d-note" style={{ display: 'block' }}>
+                                  {sb.lastAutoSyncOkAt ? `Востаннє успішно: ${new Date(sb.lastAutoSyncOkAt).toLocaleString('uk-UA')}` : 'Ще не запускалась'}
+                                </span>
+                              )}
+                            </span>
+                          </label>
+                        )}
+                        {/* Reconnect is always available while connected (e.g. to share a newly opened account); same flow as after expiry (where the alert above offers it), and a reconnect keeps sbTransactionId keys because the endpoint keeps the account rows. */}
+                        {!sb.expired && (
+                          <div className="bank-btns">
+                            <button className="d-btn sm" disabled={sbBalanceRefreshing === u.id} onClick={() => refreshSbBalances(u.id)}>
                               {sbBalanceRefreshing === u.id ? 'Оновлення…' : 'Оновити баланси'}
                             </button>
-                            <button
-                              className="d-btn sm"
-                              disabled={sbSyncing === u.id} onClick={() => syncSb(u.id)}
-                            >
-                              {sbSyncing === u.id ? 'Синхронізація…' : 'Синхронізувати'}
+                            <button className="d-btn sm" disabled={sbConnecting === u.id} onClick={() => connectSb(u.id)}>
+                              {sbConnecting === u.id ? 'Перенаправлення…' : 'Перепідключити'}
                             </button>
+                          </div>
+                        )}
+
+                        {/* SpareBank does not expose every account (e.g. BSU): add it by hand so
+                            transfers TO it count as savings deposits. Never synced. */}
+                        {sbManualFor !== u.id ? (
+                          <div className="bank-btns">
+                            <button className="d-btn sm" onClick={() => setSbManualFor(u.id)}>
+                              <Plus size={13} /> Рахунок, якого банк не показує
+                            </button>
+                          </div>
+                        ) : (
+                          <>
+                            <input
+                              className="input-field" inputMode="numeric" aria-label="Номер рахунку"
+                              placeholder="Номер рахунку (11 цифр)" value={sbManual.accountNumber}
+                              onChange={e => setSbManual(m => ({ ...m, accountNumber: e.target.value }))}
+                            />
+                            <input
+                              className="input-field" aria-label="Назва рахунку"
+                              placeholder="Назва, напр. BSU" value={sbManual.label}
+                              onChange={e => setSbManual(m => ({ ...m, label: e.target.value }))}
+                            />
+                            <select
+                              className="input-field" aria-label="Категорія заощаджень"
+                              value={sbManual.categoryId} onChange={e => setSbManual(m => ({ ...m, categoryId: e.target.value }))}
+                            >
+                              <option value="">Категорія заощаджень…</option>
+                              {cats.filter(c => c.type === 'savings' && c.isActive).map(c => (
+                                <option key={c.id} value={c.id}>{c.name}</option>
+                              ))}
+                            </select>
+                            <input
+                              className="input-field" inputMode="decimal" aria-label="Поточний залишок"
+                              placeholder={`Поточний залишок, ${suffix} (необов’язково)`} value={sbManual.openingBalance}
+                              onChange={e => setSbManual(m => ({ ...m, openingBalance: e.target.value }))}
+                            />
+                            <div className="bank-btns">
+                              <button
+                                className="d-btn sm"
+                                disabled={sbManualBusy || !sbManual.accountNumber.trim() || !sbManual.label.trim() || !sbManual.categoryId}
+                                onClick={() => addSbManualAccount(u.id)}
+                              >
+                                {sbManualBusy ? 'Додаю…' : 'Додати'}
+                              </button>
+                              <button className="d-btn sm" disabled={sbManualBusy} onClick={() => setSbManualFor(null)}>Скасувати</button>
+                            </div>
                           </>
                         )}
-                        <button className="d-btn sm" onClick={() => disconnectSb(u.id, u.name)}>
-                          Відключити
-                        </button>
+                        <div className="bank-btns">
+                          <button className="d-btn sm neg" onClick={() => disconnectSb(u.id, u.name)}>Відключити</button>
+                        </div>
                       </div>
-                    </div>
+                    )}
 
                     {/* One consent can cover several real accounts under the
                         same login (e.g. a checking account and a separately-
                         named savings "pillow") — each gets its own row so the
                         user can label it and pick whether ITS transactions
                         feed the budget, independent of the others. */}
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 8 }}>
-                      {sb.accounts.map(a => (
-                        <div key={a.id} className="set-acc">
-                          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, minWidth: 0 }}>
-                            {sbEditingLabelId === a.id ? (
-                              <>
-                                <input
-                                  className="input-field" style={{ fontSize: 12, padding: '3px 6px', width: 120 }}
-                                  value={sbLabelInput} onChange={e => setSbLabelInput(e.target.value)}
-                                  onKeyDown={e => { if (e.key === 'Enter') saveSbLabel(a.id); if (e.key === 'Escape') setSbEditingLabelId(null); }}
-                                  autoFocus
-                                />
-                                <button className="d-btn sm" disabled={sbSavingLabel} onClick={() => saveSbLabel(a.id)}>OK</button>
-                              </>
-                            ) : (
-                              <>
-                                <span style={{ fontWeight: 600, color: 'var(--c-text-sec)' }}>{a.label}</span>
-                                <button className="d-round ghost" title="Перейменувати"
-                                  onClick={() => { setSbEditingLabelId(a.id); setSbLabelInput(a.label); }}>
-                                  <Pencil size={14} />
-                                </button>
-                              </>
-                            )}
-                            {a.iban && <span style={{ color: 'var(--c-text-muted)' }}>{a.iban}</span>}
-                          </div>
-                          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '4px 10px' }}>
-                            <div style={{ display: 'flex', flexDirection: 'column' }}>
-                              <span style={{ color: 'var(--c-text-sec)' }}>
-                                {a.balanceAmount === null ? '—' : fmtBalance(a.balanceAmount, a.balanceCurrency)}
-                              </span>
-                              <BalanceAge fetchedAt={a.balanceFetchedAt} />
-                            </div>
-                            {a.manual ? (
-                              <span style={{ color: 'var(--c-text-muted)' }}>додано вручну</span>
-                            ) : (
-                              <label style={{ display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
-                                <input
-                                  type="checkbox" checked={a.syncEnabled}
-                                  disabled={sbAccountToggling === a.id}
-                                  onChange={e => toggleSbAccountSync(a.id, e.target.checked)}
-                                />
-                                Синхронізувати
-                              </label>
-                            )}
-                          </div>
-                          {/* Ф2: mark this account as a tracked savings pool
-                              (e.g. Подушка -> "Фінансова подушка") — replaces
-                              the old guesswork sparebankIngest.ts used to do
-                              per-transaction. "—" means an ordinary account. */}
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, width: '100%' }}>
-                            <span style={{ color: 'var(--c-text-sub)' }}>Це збереження:</span>
-                            <select
-                              className="input-field" style={{ fontSize: 12, padding: '3px 6px' }}
-                              value={a.categoryId ?? ''}
-                              disabled={sbAccountToggling === a.id}
-                              onChange={e => setSbAccountCategory(a.id, e.target.value ? Number(e.target.value) : null)}
+                    <div className="bank-accs">
+                      {sb.accounts.map(a => {
+                        const key = `acc-${a.id}`;
+                        const note = [
+                          cats.find(c => c.id === a.categoryId)?.name,
+                          a.manual && 'додано вручну',
+                          !a.manual && !a.syncEnabled && 'не синхронізується',
+                        ].filter(Boolean).join(' · ');
+                        const renamed = !!sbLabelInput.trim() && sbLabelInput.trim() !== a.label;
+                        return (
+                          <div key={a.id}>
+                            <button
+                              type="button" className="bank-disc bank-acc"
+                              aria-expanded={bankOpen === key} aria-controls={bankOpen === key ? `bank-${key}` : undefined}
+                              onClick={() => { toggleBank(key); setSbLabelInput(a.label); }}
                             >
-                              <option value="">—</option>
-                              {cats.filter(c => c.type === 'savings' && c.isActive).map(c => (
-                                <option key={c.id} value={c.id}>{c.name}</option>
-                              ))}
-                            </select>
+                              <b>{a.label}</b>
+                              {(a.balanceAmount !== null || !a.manual) && (
+                                <b className="bank-amt">{a.balanceAmount === null ? '—' : fmtBalance(a.balanceAmount, a.balanceCurrency)}</b>
+                              )}
+                              {note && <small>{note}</small>}
+                              <ChevronDown size={16} />
+                            </button>
+                            {bankOpen === key && (
+                              <div id={`bank-${key}`} className="bank-panel">
+                                <label>
+                                  <span className="set-lbl">Назва</span>
+                                  <input
+                                    className="input-field" value={sbLabelInput} onChange={e => setSbLabelInput(e.target.value)}
+                                    onKeyDown={e => { if (e.key === 'Enter' && renamed) saveSbLabel(a.id); if (e.key === 'Escape') setSbLabelInput(a.label); }}
+                                  />
+                                </label>
+                                {renamed && (
+                                  <div className="bank-btns">
+                                    <button className="d-btn sm" disabled={sbSavingLabel} onClick={() => saveSbLabel(a.id)}>Зберегти</button>
+                                  </div>
+                                )}
+                                {a.iban && <span className="d-note">{a.iban}</span>}
+                                {a.balanceFetchedAt && <BalanceAge fetchedAt={a.balanceFetchedAt} />}
+                                {!a.manual && (
+                                  <label className="bank-check">
+                                    <input
+                                      type="checkbox" checked={a.syncEnabled}
+                                      disabled={sbAccountToggling === a.id}
+                                      onChange={e => toggleSbAccountSync(a.id, e.target.checked)}
+                                    />
+                                    Синхронізувати транзакції
+                                  </label>
+                                )}
+                                {/* Ф2: mark this account as a tracked savings pool
+                                    (e.g. Подушка -> "Фінансова подушка") — replaces
+                                    the old guesswork sparebankIngest.ts used to do
+                                    per-transaction. "—" means an ordinary account. */}
+                                <label>
+                                  <span className="set-lbl">Це збереження</span>
+                                  <select
+                                    className="input-field"
+                                    value={a.categoryId ?? ''}
+                                    disabled={sbAccountToggling === a.id}
+                                    onChange={e => setSbAccountCategory(a.id, e.target.value ? Number(e.target.value) : null)}
+                                  >
+                                    <option value="">—</option>
+                                    {cats.filter(c => c.type === 'savings' && c.isActive).map(c => (
+                                      <option key={c.id} value={c.id}>{c.name}</option>
+                                    ))}
+                                  </select>
+                                </label>
+                              </div>
+                            )}
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
-
-                    {/* SpareBank does not expose every account (e.g. BSU): add it by hand so
-                        transfers TO it count as savings deposits. Never synced. */}
-                    {sbManualFor !== u.id ? (
-                      <button className="d-btn sm" style={{ marginTop: 8 }} onClick={() => setSbManualFor(u.id)}>
-                        + Рахунок, якого банк не показує
-                      </button>
-                    ) : (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 8 }}>
-                        <input
-                          className="input-field" style={{ fontSize: 12, padding: '3px 6px' }} inputMode="numeric"
-                          placeholder="Номер рахунку (11 цифр)" value={sbManual.accountNumber}
-                          onChange={e => setSbManual(m => ({ ...m, accountNumber: e.target.value }))}
-                        />
-                        <input
-                          className="input-field" style={{ fontSize: 12, padding: '3px 6px' }}
-                          placeholder="Назва, напр. BSU" value={sbManual.label}
-                          onChange={e => setSbManual(m => ({ ...m, label: e.target.value }))}
-                        />
-                        <select
-                          className="input-field" style={{ fontSize: 12, padding: '3px 6px' }}
-                          value={sbManual.categoryId} onChange={e => setSbManual(m => ({ ...m, categoryId: e.target.value }))}
-                        >
-                          <option value="">Категорія заощаджень…</option>
-                          {cats.filter(c => c.type === 'savings' && c.isActive).map(c => (
-                            <option key={c.id} value={c.id}>{c.name}</option>
-                          ))}
-                        </select>
-                        <input
-                          className="input-field" style={{ fontSize: 12, padding: '3px 6px' }} inputMode="decimal"
-                          placeholder={`Поточний залишок, ${suffix} (необов’язково)`} value={sbManual.openingBalance}
-                          onChange={e => setSbManual(m => ({ ...m, openingBalance: e.target.value }))}
-                        />
-                        <div style={{ display: 'flex', gap: 8 }}>
-                          <button
-                            className="d-btn sm"
-                            disabled={sbManualBusy || !sbManual.accountNumber.trim() || !sbManual.label.trim() || !sbManual.categoryId}
-                            onClick={() => addSbManualAccount(u.id)}
-                          >
-                            {sbManualBusy ? 'Додаю…' : 'Додати'}
-                          </button>
-                          <button className="d-btn sm" disabled={sbManualBusy} onClick={() => setSbManualFor(null)}>Скасувати</button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {sbConnected && sb && !sb.expired && (
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--c-text-sub)', cursor: 'pointer' }}>
-                      <input
-                        type="checkbox"
-                        checked={sb.autoSync}
-                        disabled={sbAutoSyncToggling === u.id}
-                        onChange={e => toggleSbAutoSync(u.id, e.target.checked)}
-                      />
-                      Автосинхронізація (приблизно двічі на добу, коли банк і GitHub встигають)
-                    </label>
-                    {sb.autoSync && (
-                      <span style={{ fontSize: 12, color: sb.autoSyncFailCount > 0 ? 'var(--c-accent-text)' : 'var(--c-text-muted)' }}>
-                        {sb.autoSyncFailCount > 0
-                          ? `Востаннє успішно: ${sb.lastAutoSyncOkAt ? new Date(sb.lastAutoSyncOkAt).toLocaleString('uk-UA') : 'ще ніколи'}. Не вдалось ${sb.autoSyncFailCount} ${plural(sb.autoSyncFailCount, "раз", "рази", "разів")} поспіль${sb.lastSyncError ? `: ${sb.lastSyncError}` : ''}`
-                          : sb.lastAutoSyncOkAt
-                            ? `Востаннє успішно: ${new Date(sb.lastAutoSyncOkAt).toLocaleString('uk-UA')}`
-                            : 'Ще не запускалась'}
-                      </span>
-                    )}
                   </div>
                 )}
 
                 {isAdding && remainingBanks.length > 0 && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div className="bank-block" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     {/* Dropdown only when neither bank is connected yet — with
                         exactly one remaining, there's nothing to pick. */}
                     {remainingBanks.length > 1 && (
                       <select
-                        className="input-field" style={{ fontSize: 13, padding: '4px 8px', width: 'auto' }}
+                        className="input-field" aria-label="Банк" style={{ width: 'auto', maxWidth: '100%', minHeight: 40 }}
                         value={choice}
                         onChange={e => setBankChoice(prev => ({ ...prev, [u.id]: e.target.value as 'mono' | 'sparebank' }))}
                       >
@@ -1225,12 +1240,12 @@ export default function SettingsPage() {
 
                     {choice === 'mono' && (
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                        <div style={{ display: 'flex', gap: 8 }}>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
                           <input
                             className="input-field" type="password" placeholder="Персональний токен Monobank"
                             value={monoTokenInput[u.id] ?? ''}
                             onChange={e => setMonoTokenInput(prev => ({ ...prev, [u.id]: e.target.value }))}
-                            style={{ fontSize: 13 }}
+                            style={{ flex: '1 1 180px', width: 'auto', minWidth: 0, minHeight: 40 }}
                           />
                           <button
                             className="d-btn sm"
@@ -1249,7 +1264,7 @@ export default function SettingsPage() {
                         <label style={{ fontSize: 12, color: 'var(--c-text-sub)' }}>
                           Синхронізувати з дати (необов'язково, не більше 30 днів тому):{' '}
                           <input
-                            type="date" className="input-field" style={{ fontSize: 12, padding: '3px 6px', width: 'auto', display: 'inline-block' }}
+                            type="date" className="input-field" style={{ width: 'auto', maxWidth: '100%', minHeight: 40, display: 'inline-block' }}
                             value={syncFromDate[u.id] ?? ''}
                             onChange={e => setSyncFromDate(prev => ({ ...prev, [u.id]: e.target.value }))}
                           />
@@ -1262,13 +1277,13 @@ export default function SettingsPage() {
                       <label style={{ fontSize: 12, color: 'var(--c-text-sub)' }}>
                         Синхронізувати з дати (необов'язково):{' '}
                         <input
-                          type="date" className="input-field" style={{ fontSize: 12, padding: '3px 6px', width: 'auto', display: 'inline-block' }}
+                          type="date" className="input-field" style={{ width: 'auto', maxWidth: '100%', minHeight: 40, display: 'inline-block' }}
                           value={syncFromDate[u.id] ?? ''}
                           onChange={e => setSyncFromDate(prev => ({ ...prev, [u.id]: e.target.value }))}
                         />
                       </label>
                       <span style={{ fontSize: 12, color: 'var(--c-text-sub)' }}>
-                        Вхід через BankID на сторінці банку. Які рахунки побачить застосунок, вирішує банк.
+                        SpareBank 1 Sogn og Fjordane: вхід через BankID на сторінці банку, токен не потрібен. Які рахунки побачить застосунок, вирішує банк.
                       </span>
                       <button
                         className="d-btn sm" style={{ alignSelf: 'flex-start' }}
