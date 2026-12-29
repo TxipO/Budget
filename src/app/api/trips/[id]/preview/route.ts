@@ -17,7 +17,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     const label = new Map(accounts.map(a => [a.key, a.label]));
     return NextResponse.json(rows.map(r => ({
       id: r.id, date: r.date.toISOString().slice(0, 10), merchant: r.merchant, amount: r.amount,
-      currentCategory: { id: r.categoryId, name: r.categoryName }, account: label.get(r.account) ?? r.account,
+      currentCategory: { id: r.categoryId, name: r.categoryName }, account: label.get(r.account) ?? r.account, bookedOnly: r.bookedOnly,
     })));
   } catch (e) {
     console.error('[trips/[id]/preview GET]', e);

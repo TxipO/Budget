@@ -309,7 +309,7 @@ export async function ingestStatementItem(userId: number, householdId: number, i
   // to be a transfer is never filed as a trip purchase.
   let trip: Awaited<ReturnType<typeof travelOverride>> = null;
   if (guessed && !isTransfer && txType === 'expense' && categorySource) {
-    trip = await travelOverride({ householdId, account: `mono:${userId}`, bank: 'mono', date, key: merchantKey, guess: { categoryId, source: categorySource } });
+    trip = await travelOverride({ householdId, account: `mono:${userId}`, bookedOnly: false, date, key: merchantKey, guess: { categoryId, source: categorySource } });
     if (trip) { categoryId = trip.categoryId; categorySource = 'travel'; }
   }
 

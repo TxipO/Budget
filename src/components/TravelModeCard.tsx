@@ -8,7 +8,7 @@ import { plural } from '@/lib/utils';
 
 interface Trip { id: number; name: string; accounts: string[]; startDate: string; endDate: string | null; active: boolean; total: number }
 interface AccountOpt { key: string; label: string; pool: boolean }
-interface Candidate { id: number; date: string; merchant: string; amount: number; currentCategory: { id: number; name: string }; account: string }
+interface Candidate { id: number; date: string; merchant: string; amount: number; currentCategory: { id: number; name: string }; account: string; bookedOnly: boolean }
 
 const dm = (d: string) => `${d.slice(8, 10)}.${d.slice(5, 7)}`; // 'YYYY-MM-DD' -> 'DD.MM', no Date (timezone-proof)
 const todayUtc = () => new Date().toISOString().slice(0, 10);
@@ -290,7 +290,7 @@ function TravelDialog({ trips, accounts, initial, formatMoney, onClose, onReload
               {cands !== null && cands.length === 0 && <p className="d-note">Немає витрат, які підпадають під правило.</p>}
               {cands !== null && cands.length > 0 && (
                 <>
-                  <p className="d-note" style={{ marginBottom: 8 }}>Знайомі продавці та захищені категорії не показані. Знімайте галочки з того, що переносити не треба.</p>
+                  <p className="d-note" style={{ marginBottom: 8 }}>Знайомі продавці та захищені категорії не показані. Знімайте галочки з того, що переносити не треба.{cands.some(c => c.bookedOnly) && ' «Проведено» — дата, коли банк списав гроші; сама покупка могла бути на кілька днів раніше.'}</p>
                   {cands.map(c => (
                     <label key={c.id} style={{ display: 'flex', alignItems: 'flex-start', gap: 10, padding: '8px 0', borderBottom: '1px solid var(--c-border)', cursor: 'pointer' }}>
                       <input
@@ -299,7 +299,7 @@ function TravelDialog({ trips, accounts, initial, formatMoney, onClose, onReload
                       />
                       <span style={{ flex: 1, minWidth: 0 }}>
                         <span style={{ display: 'block', fontSize: 14, color: 'var(--c-text)', overflowWrap: 'anywhere' }}>{c.merchant || 'Без опису'}</span>
-                        <span className="d-note">{dm(c.date)} · було: {c.currentCategory.name} · {c.account}</span>
+                        <span className="d-note">{c.bookedOnly && 'проведено '}{dm(c.date)} · було: {c.currentCategory.name} · {c.account}</span>
                       </span>
                       <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--c-text)', whiteSpace: 'nowrap' }}>{formatMoney(c.amount)}</span>
                     </label>

@@ -9,6 +9,8 @@ import { syncMonoUsers } from '@/lib/monoSync';
 import { runWeeklyCheckIfDue } from '@/lib/weeklyCheck';
 import { runExchangeDetection } from '@/lib/exchange';
 import { runBalanceDriftIfDue } from '@/lib/balanceDrift';
+import { loadSparebankPending } from '@/lib/sparebankPending';
+import { parseSeen, sbSeenKey } from '@/lib/purchaseDate';
 
 // Unattended background sync, opt-in per user (User.sbAutoSync) — the cron
 // counterpart to api/sparebank/sync's manual button. No end-user request
@@ -51,6 +53,7 @@ const MIN_GAP_HOURS = 8;
 // sbSyncFailCount / Telegram — console only — and (not stored) leaves
 // balanceFetchedAt old, so the next window retries.
 const BALANCE_MIN_AGE_MS = 18 * 3600 * 1000;
+const RESERVATIONS_MIN_AGE_MS = 18 * 3600 * 1000;
 
 // Reminders at exactly these thresholds, not every day of the final week —
 // a person doesn't need "expires in 6 days", "5 days", "4 days"... daily.
@@ -147,6 +150,16 @@ export async function GET(req: NextRequest) {
       // BALANCE_MIN_AGE_MS. psu=null: same unattended bucket as the sync.
       const balances = await refreshSparebankBalances(user.sparebankAccounts, null, { minAgeMs: BALANCE_MIN_AGE_MS });
       results.push({ userId: user.id, created: userCreated, checked: userChecked, balances });
+      // The unattended quota is ~4 calls/day, so one run spends the sync call plus at most one more per
+      // account: reservations (their purchase dates) only when no balance call was made.
+      if (balances.every(b => b.skipped === 'fresh')) {
+        try {
+          const seen = await prisma.appSetting.findUnique({ where: { key: sbSeenKey(user.id) } });
+          if (Date.now() - parseSeen(seen?.value).fetchedAt > RESERVATIONS_MIN_AGE_MS) await loadSparebankPending(user.id, user.householdId, null);
+        } catch (e) {
+          console.error('[cron/sparebank-sync] reservation fetch failed for user', user.id, e);
+        }
+      }
     } else {
       const newFailCount = user.sbSyncFailCount + 1;
       await prisma.user.update({ where: { id: user.id }, data: { sbLastAutoSyncAt: new Date(), sbSyncFailCount: newFailCount, sbLastSyncError: lastMessage } });
