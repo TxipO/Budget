@@ -56,6 +56,12 @@ function stripCardAuthEnvelope(text: string): string {
   return dateStampMatch ? dateStampMatch[1].trim() : text;
 }
 
+// Other household members' hand-added pots. Never synced, so the sender's row is the only one there will be;
+// a member's SYNCED account delivers its own leg, and matching it too would count the money twice.
+export function memberManualPools(userId: number, householdId: number): Prisma.SparebankAccountWhereInput {
+  return { userId: { not: userId }, user: { householdId }, accountUid: { startsWith: 'manual:' }, category: { isActive: true, type: 'savings' } };
+}
+
 // True ONLY when the counterparty account is ALSO syncEnabled — i.e. this
 // transfer will independently produce its OWN row on the other side too, so
 // excluding both from every total prevents a genuine double count. When the
@@ -80,24 +86,30 @@ function stripCardAuthEnvelope(text: string): string {
 // user without hardcoding anything about who they are. Confirmed live
 // 2026-08-01: SpareBank 1 populates account_id.other.identification, a
 // BBAN-style local number, more reliably than iban on these fields.
-async function findTransferCounterpartAccountId(userId: number, counterpart: SbAccountId | null | undefined): Promise<number | null> {
+async function findTransferCounterpartAccountId(userId: number, householdId: number, counterpart: SbAccountId | null | undefined): Promise<number | null> {
   if (!counterpart) return null;
   const identification = counterpart.other?.identification;
   const iban = counterpart.iban;
   if (!identification && !iban) return null;
-  const match = await prisma.sparebankAccount.findFirst({
+  const sameNumber = [
+    ...(identification ? [{ identification }] : []),
+    ...(iban ? [{ iban }] : []),
+  ];
+  const own = await prisma.sparebankAccount.findFirst({
     where: {
       userId,
       AND: [
         // A hand-added account (Settings, "manual:" uid) is never synced but is a valid transfer target.
         // A pool-mapped account stays a target even when sync was switched off or its uid rotated on reconnect.
         { OR: [{ syncEnabled: true }, { accountUid: { startsWith: 'manual:' } }, { categoryId: { not: null } }] },
-        { OR: [
-          ...(identification ? [{ identification }] : []),
-          ...(iban ? [{ iban }] : []),
-        ] },
+        { OR: sameNumber },
       ],
     },
+    select: { id: true },
+  });
+  const match = own ?? await prisma.sparebankAccount.findFirst({
+    where: { ...memberManualPools(userId, householdId), OR: sameNumber },
+    orderBy: { id: 'asc' },
     select: { id: true },
   });
   return match?.id ?? null;
@@ -516,14 +528,15 @@ export async function ingestTransaction(userId: number, householdId: number, ite
   let savingsWithdrawal = txType === 'income';
 
   // Is the OTHER side of this transaction one of this same user's own known
-  // accounts? DBIT's counterparty is who received it (creditor_account);
-  // CRDT's is who sent it (debtor_account) — the account being synced is
-  // never its own counterparty, so no need to exclude it explicitly.
+  // accounts (or a household member's hand-added pot)? DBIT's counterparty
+  // is who received it (creditor_account); CRDT's is who sent it
+  // (debtor_account) — the account being synced is never its own
+  // counterparty, so no need to exclude it explicitly.
   // Computed BEFORE the dedup check below (moved there deliberately — see
   // its own comment on why a self-transfer's account numbers can arrive
   // only on a LATER re-fetch of the same already-stored transaction).
   const counterpartAccount = txType === 'expense' ? item.creditor_account : item.debtor_account;
-  const transferAccountId = await findTransferCounterpartAccountId(userId, counterpartAccount);
+  const transferAccountId = await findTransferCounterpartAccountId(userId, householdId, counterpartAccount);
   const counterpartyAccount = normalizeAccount(counterpartAccount);
 
   let existing = await prisma.transaction.findFirst({

@@ -1,4 +1,5 @@
 // Ingest writes are all-or-nothing: a failed partner leg / fee / companion insert leaves no main row behind.
+// Also: which other-member accounts a SpareBank transfer is filed straight into a savings pool for.
 // Needs a throwaway LOCAL DB with the schema pushed (prisma db push). Run: npx tsx scripts/check-ingest-atomic.mts
 // Failures are injected with a Postgres trigger; the household it creates is removed at the end.
 import assert from 'node:assert';
@@ -59,7 +60,103 @@ async function crossBank(userId: number, partnerId: number, ingest: () => Promis
   assert.strictEqual((await rows(userId)).length, 3, 'a repeat adds nothing');
 }
 
+// A booked SpareBank transfer to account number `to`, and the accounts around it.
+const transferTo = (to: string): SbTransaction => ({ transaction_amount: { amount: '500.00', currency: 'NOK' }, credit_debit_indicator: 'DBIT', booking_date: DATE, status: 'BOOK', creditor_account: { other: { identification: to } } });
+const newAccount = async (userId: number, data: { accountUid: string; identification?: string; syncEnabled?: boolean; categoryId?: number }) =>
+  (await prisma.sparebankAccount.create({ data: { userId, label: data.accountUid, ...data } })).id;
+const manualPool = (userId: number, number: string, categoryId?: number) => newAccount(userId, { accountUid: `manual:${userId}:${number}`, identification: number, categoryId });
+// Sender A with an ordinary synced account; `send` ingests A's transfer to `to`.
+async function sender(to: string) {
+  const userId = await newUser();
+  const accountId = await newAccount(userId, { accountUid: `${run}-${to}-from`, syncEnabled: true });
+  return { userId, send: () => ingestTransaction(userId, householdId, transferTo(to), accountId, new Map()) };
+}
+// What guessCategoryId does with a nameless transfer, i.e. "not recognised as a transfer to an own account".
+async function assertGuessed(userId: number, potId: number) {
+  const [row, ...more] = await rows(userId);
+  assert.strictEqual(more.length, 0);
+  assert.deepStrictEqual([row.categorySource, row.isTransfer, row.categoryId === potId], ['fallback', false, false]);
+}
+
 const scenarios: [string, () => Promise<void>][] = [
+  ["transfer -> member's hand-added pool", async () => {
+    const to = `${run}-m1`;
+    const a = await sender(to), b = await newUser();
+    const pot = await newCategory('Pot 1', 'savings');
+    await manualPool(b, to, pot);
+    assert.strictEqual((await a.send()).status, 'created');
+    const [row] = await rows(a.userId);
+    assert.deepStrictEqual([row.categoryId, row.isTransfer, row.savingsWithdrawal, row.categorySource], [pot, false, false, null]);
+    assert.strictEqual((await a.send()).status, 'skipped_duplicate');
+    assert.strictEqual((await rows(a.userId)).length, 1, 'a repeat adds nothing');
+    assert.strictEqual((await rows(b)).length, 0);
+  }],
+  ["own account wins over a member's pool with the same number", async () => {
+    const to = `${run}-m2`;
+    const b = await newUser();
+    await manualPool(b, to, await newCategory('Pot 2b', 'savings')); // older row: a lowest-id pick would take it
+    const a = await sender(to);
+    const own = await newCategory('Pot 2a', 'savings');
+    await manualPool(a.userId, to, own);
+    await a.send();
+    assert.strictEqual((await rows(a.userId))[0].categoryId, own);
+  }],
+  ["member's synced pool or ordinary hand-added account: unchanged", async () => {
+    const pot = await newCategory('Pot 3', 'savings');
+    const b = await newUser();
+    await newAccount(b, { accountUid: `${run}-synced`, identification: `${run}-m3`, syncEnabled: true, categoryId: pot });
+    await manualPool(b, `${run}-m3b`);
+    for (const to of [`${run}-m3`, `${run}-m3b`]) {
+      const a = await sender(to);
+      await a.send();
+      await assertGuessed(a.userId, pot);
+    }
+  }],
+  ["another household's hand-added pool does not match", async () => {
+    const to = `${run}-m4`;
+    const other = (await prisma.household.create({ data: { name: `${run}-other`, currency: 'NOK' } })).id;
+    try {
+      const stranger = (await prisma.user.create({ data: { householdId: other, name: 'Stranger' } })).id;
+      const pot = (await prisma.category.create({ data: { householdId: other, name: 'Pot 4', type: 'savings' } })).id;
+      await manualPool(stranger, to, pot);
+      const a = await sender(to);
+      await a.send();
+      await assertGuessed(a.userId, pot);
+    } finally {
+      await prisma.sparebankAccount.deleteMany({ where: { user: { householdId: other } } });
+      await prisma.user.deleteMany({ where: { householdId: other } });
+      await prisma.category.deleteMany({ where: { householdId: other } });
+      await prisma.household.delete({ where: { id: other } });
+    }
+  }],
+  ['a hand-edited row is left alone, a guessed one is re-filed', async () => {
+    const to = `${run}-m5`;
+    const a = await sender(to), b = await newUser();
+    await a.send(); // stored before the pot existed
+    const [{ id }] = await rows(a.userId);
+    const stored = await prisma.transaction.update({ where: { id }, data: { categorySource: 'manual' } });
+    const pot = await newCategory('Pot 5', 'savings');
+    await manualPool(b, to, pot);
+    assert.strictEqual((await a.send()).status, 'skipped_duplicate');
+    assert.deepStrictEqual(await rows(a.userId), [stored]);
+    // the same row without the hand edit, re-fetched inside the sync's overlap window
+    await prisma.transaction.update({ where: { id }, data: { categorySource: 'fallback' } });
+    assert.strictEqual((await a.send()).status, 'reconciled');
+    assert.deepStrictEqual((await rows(a.userId)).map(t => [t.categoryId, t.categorySource]), [[pot, null]]);
+  }],
+  ["pool -> member's hand-added pool companion leg", async () => {
+    const to = `${run}-m6`;
+    const a = await newUser(), b = await newUser();
+    const from = await newCategory('Pot 6a', 'savings'), into = await newCategory('Pot 6b', 'savings');
+    const accountId = await newAccount(a, { accountUid: `${run}-m6-from`, syncEnabled: true, categoryId: from });
+    await manualPool(b, to, into);
+    const send = () => ingestTransaction(a, householdId, transferTo(to), accountId, new Map());
+    assert.strictEqual((await send()).extraIds?.length, 1);
+    assert.deepStrictEqual(await send(), { status: 'skipped_duplicate', extraIds: [] });
+    const all = await rows(a);
+    assert.deepStrictEqual(all.map(t => [t.categoryId, t.savingsWithdrawal, t.isTransfer]), [[from, true, false], [into, false, false]]);
+    assert.strictEqual(all[1].sbTransactionId, `${all[0].sbTransactionId}~pair`);
+  }],
   ['mono ingest + SpareBank partner + fee', async () => {
     const userId = await newUser();
     const partner = await prisma.transaction.create({ data: { householdId, userId, date, amount: 1650, details: 'PAYSEND', source: 'sparebank', sbTransactionId: `sb0|${DATE}|DBIT|1650.00#1`, categoryId: await newCategory('Враховано деінде', 'expense') } });
@@ -120,4 +217,4 @@ try {
   await prisma.$disconnect();
 }
 if (failed) process.exit(1);
-console.log('ingest atomicity: all scenarios passed');
+console.log('ingest: all scenarios passed');

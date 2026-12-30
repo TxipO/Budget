@@ -1,7 +1,7 @@
 import { createHash } from 'crypto';
 import { prisma } from '@/lib/prisma';
 import { getTransactions, type Psu } from '@/lib/enableBanking';
-import { sbDescription } from '@/lib/sparebankIngest';
+import { sbDescription, memberManualPools } from '@/lib/sparebankIngest';
 import { getCachedExchangeRate, ISO_4217 } from '@/lib/monobank';
 import { numericForCurrency } from '@/lib/currencies';
 import { roundMoney } from '@/lib/validate';
@@ -65,7 +65,7 @@ export async function loadSparebankPending(userId: number, householdId: number, 
     const rate = targetCcy === ISO_4217.NOK ? 1 : await getCachedExchangeRate(ISO_4217.NOK, targetCcy);
     const dateFrom = new Date(Date.now() - LOOKBACK_DAYS * 24 * 3600 * 1000).toISOString().slice(0, 10);
 
-    const own = await prisma.sparebankAccount.findMany({ where: { userId }, select: { identification: true, iban: true } });
+    const own = await prisma.sparebankAccount.findMany({ where: { OR: [{ userId }, memberManualPools(userId, householdId)] }, select: { identification: true, iban: true } });
     const ownAccounts = new Set(own.flatMap(a => [a.identification, a.iban]).filter((v): v is string => !!v));
     const items: SbPendingItem[] = [];
     const debits: SeenReservation[] = [];
@@ -79,8 +79,9 @@ export async function loadSparebankPending(userId: number, householdId: number, 
           // PDNG/HOLD count as pending, anything else (BOOK/CNCL/RJCT/...) is not a reservation.
           const credit = item.credit_debit_indicator === 'CRDT';
           if ((!credit && item.credit_debit_indicator !== 'DBIT') || (item.status && item.status !== 'PDNG' && item.status !== 'HOLD')) continue;
-          // A move to/from one of the user's own accounts (e.g. into savings/BSU) is not spending/income; the booked
-          // ingest files it as a savings deposit. SpareBank often omits the counterparty account on PDNG, hence the text.
+          // A move to/from one of the user's own accounts or a member's hand-added pot (e.g. into savings/BSU) is not
+          // spending/income; the booked ingest files it as a savings deposit. SpareBank often omits the counterparty
+          // account on PDNG, hence the text.
           const peerAcct = credit
             ? item.debtor_account?.other?.identification ?? item.debtor_account?.iban
             : item.creditor_account?.other?.identification ?? item.creditor_account?.iban;
