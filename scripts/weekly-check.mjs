@@ -1,6 +1,6 @@
 // Weekly health check (BudgetSelfcheck task, Mon 09:03). No AI, no git, read-only.
 //  1. node scripts/verify-data-integrity.mjs -> parse "Summary: N FAIL, M WARN"
-//  2. newest backups/budget-*.json.gz must be < 50h old
+//  2. newest backups/budget-*.json.gz must be < 50h old (if not: runs the backup task first, alerts only if that fails)
 // The DB-side checks (pool-vs-bank snapshot, stale balances, sync health, LLM liveness) moved to the
 // server: src/lib/weeklyCheck.ts, run from the cron route. This laptop script keeps only what needs
 // the laptop (integrity verify, backup file age); if this task dies, the server check carries on.
@@ -40,13 +40,23 @@ if (!m) {
 
 // 2. backup freshness
 const bdir = join(root, 'backups');
-let newest = 0;
-try {
-  for (const f of readdirSync(bdir)) if (/^budget-.*\.json\.gz$/.test(f)) newest = Math.max(newest, statSync(join(bdir, f)).mtimeMs);
-} catch { /* no dir -> stale */ }
-const ageH = newest ? (Date.now() - newest) / 3.6e6 : Infinity;
+const backupAgeH = () => {
+  let newest = 0;
+  try {
+    for (const f of readdirSync(bdir)) if (/^budget-.*\.json\.gz$/.test(f)) newest = Math.max(newest, statSync(join(bdir, f)).mtimeMs);
+  } catch { /* no dir -> stale */ }
+  return newest ? (Date.now() - newest) / 3.6e6 : Infinity;
+};
+let ageH = backupAgeH();
+if (ageH >= 50) {
+  // After the laptop was off, both tasks catch up in the same second and the old file looks stale
+  // (false alerts 2026-12-20, 2026-12-30). Run the backup task (no-op if already running) and wait.
+  log(`backup age: ${ageH.toFixed(1)}h, running BudgetDbBackup`);
+  spawnSync('schtasks', ['/run', '/tn', 'BudgetDbBackup']);
+  for (let i = 0; i < 36 && ageH >= 50; i++) { await new Promise((r) => setTimeout(r, 5000)); ageH = backupAgeH(); }
+}
 log(`backup age: ${ageH === Infinity ? 'none' : ageH.toFixed(1) + 'h'}`);
-if (ageH >= 50) problems.push(newest ? `Бекап застарілий: ${Math.round(ageH)} год (ліміт 50).` : 'Бекапів немає.');
+if (ageH >= 50) problems.push(ageH === Infinity ? 'Бекапів немає, і новий зробити не вдалося.' : `Бекап застарілий: ${Math.round(ageH)} год (ліміт 50), і новий зробити не вдалося.`);
 
 const prisma = new PrismaClient(); // alert delivery + NotificationLog only
 
