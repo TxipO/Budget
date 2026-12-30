@@ -65,6 +65,7 @@ export interface TravelTx {
   key: string | null;                 // merchantKey; null = no usable merchant text
   categoryId: number; categorySource: string | null; categoryType: string; categoryLocked: boolean;
   isTransfer: boolean;
+  counterpartyAccount: string | null; // the other side's account number, when the bank gave one
 }
 
 // Everything except "is the merchant already known" (needs a DB read) — cheap gate.
@@ -80,9 +81,20 @@ export function tripRuleHolds(trip: TripRule, tx: TravelTx): boolean {
     && tx.key !== null && !tx.key.startsWith('поповнення');
 }
 
+// One spelling per account: a Norwegian IBAN is NO + 2 check digits + the 11-digit number we may hold instead.
+const accountNumber = (s: string) => s.replace(/[\s.]/g, '').toUpperCase().replace(/^NO\d{2}(?=\d{11}$)/, '');
+
+// Every SpareBank account of the household, any member, hand-added and sync-off included.
+async function householdAccountNumbers(householdId: number): Promise<Set<string>> {
+  const rows = await prisma.sparebankAccount.findMany({ where: { user: { householdId } }, select: { iban: true, identification: true } });
+  return new Set(rows.flatMap(r => [r.iban, r.identification]).filter((v): v is string => !!v).map(accountNumber));
+}
+
 // The decision. `known` = keys the household already filed before the trip.
-export function decideTravel(trip: TripRule, tx: TravelTx, known: Set<string>): boolean {
-  return tripRuleHolds(trip, tx) && !known.has(tx.key!);
+// Money moved to the household's `own` accounts was not spent, whichever member holds it.
+export function decideTravel(trip: TripRule, tx: TravelTx, known: Set<string>, own: Set<string>): boolean {
+  return tripRuleHolds(trip, tx) && !known.has(tx.key!)
+    && !(tx.counterpartyAccount && own.has(accountNumber(tx.counterpartyAccount)));
 }
 
 // Merchants the household already knows: seen in the 365 days before the trip
@@ -111,6 +123,7 @@ export async function knownMerchantKeys(trip: TripRule): Promise<Set<string>> {
 export async function travelOverride(a: {
   householdId: number; account: string; bookedOnly: boolean; date: Date; key: string;
   guess: { categoryId: number; source: string };
+  counterpartyAccount?: string | null;
 }): Promise<{ categoryId: number; tripId: number; prevCategoryId: number; prevSource: string } | null> {
   if (!WEAK_SOURCES.includes(a.guess.source)) return null;
   const trip = await findActiveTripFor(a.householdId, a.account, a.date, a.bookedOnly);
@@ -120,8 +133,9 @@ export async function travelOverride(a: {
   const tx: TravelTx = {
     account: a.account, bookedOnly: a.bookedOnly, date: a.date, key: a.key || null,
     categoryId: a.guess.categoryId, categorySource: a.guess.source, categoryType: cat.type, categoryLocked: cat.lockedFromModes, isTransfer: false,
+    counterpartyAccount: a.counterpartyAccount ?? null,
   };
-  if (!tripRuleHolds(trip, tx) || !decideTravel(trip, tx, await knownMerchantKeys(trip))) return null;
+  if (!tripRuleHolds(trip, tx) || !decideTravel(trip, tx, await knownMerchantKeys(trip), await householdAccountNumbers(a.householdId))) return null;
   return { categoryId: trip.categoryId, tripId: trip.id, prevCategoryId: a.guess.categoryId, prevSource: a.guess.source };
 }
 
@@ -153,12 +167,12 @@ export async function tripCandidates(trip: TripRule): Promise<TravelCandidate[]>
     },
     select: {
       id: true, date: true, amount: true, source: true, userId: true, sbTransactionId: true,
-      monoMerchant: true, merchantText: true, details: true, categoryId: true, categorySource: true,
+      monoMerchant: true, merchantText: true, details: true, categoryId: true, categorySource: true, sbCounterpartyAccount: true,
       category: { select: { name: true, type: true, lockedFromModes: true } },
     },
     orderBy: [{ date: 'asc' }, { id: 'asc' }],
   });
-  const known = await knownMerchantKeys(trip);
+  const [known, own] = await Promise.all([knownMerchantKeys(trip), householdAccountNumbers(trip.householdId)]);
   const out: TravelCandidate[] = [];
   for (const r of rows) {
     const account = accountOf(r);
@@ -166,9 +180,9 @@ export async function tripCandidates(trip: TripRule): Promise<TravelCandidate[]>
     const tx: TravelTx = {
       account, bookedOnly: isBookedOnly(r), date: r.date, key: merchantKeyOf(r),
       categoryId: r.categoryId, categorySource: r.categorySource, categoryType: r.category.type, categoryLocked: r.category.lockedFromModes,
-      isTransfer: false,
+      isTransfer: false, counterpartyAccount: r.sbCounterpartyAccount,
     };
-    if (!decideTravel(trip, tx, known)) continue;
+    if (!decideTravel(trip, tx, known, own)) continue;
     out.push({
       id: r.id, date: r.date, amount: r.amount, merchant: (r.monoMerchant ?? r.merchantText ?? r.details).replace(/\s+/g, ' ').trim(),
       account, categoryId: r.categoryId, categoryName: r.category.name, categorySource: r.categorySource!, bookedOnly: tx.bookedOnly,

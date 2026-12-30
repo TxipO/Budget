@@ -40,7 +40,12 @@ async function deleteTrips() {
   }
 }
 
+// Another member's hand-added savings account, stored the dotted way a person types it.
+const MEMBER_ACCOUNT = { uid: 'manual:check-travel', number: '99990000017' };
+const deleteMemberAccount = () => prisma.sparebankAccount.deleteMany({ where: { accountUid: MEMBER_ACCOUNT.uid } });
+
 await deleteTrips(); // leftovers of a crashed earlier run
+await deleteMemberAccount();
 await prisma.category.updateMany({ where: { householdId: HOUSEHOLD, type: 'expense', name: { in: LOCKED } }, data: { lockedFromModes: true } });
 const before = await snapshot();
 const cat = async (name: string) => (await prisma.category.findFirstOrThrow({ where: { householdId: HOUSEHOLD, name, type: 'expense' }, select: { id: true } })).id;
@@ -58,6 +63,8 @@ const SEEN_KEY = sbSeenKey(2);
 const seenBefore = await prisma.appSetting.findUnique({ where: { key: SEEN_KEY } });
 
 try {
+  await prisma.sparebankAccount.create({ data: { userId: 1, accountUid: MEMBER_ACCOUNT.uid, identification: '9999.00.00017', label: 'check-travel' } });
+
   // --- create ---
   const created = await tripsRoute.POST(call('POST', '/api/trips', { name: 'Варшава', startDate: '2026-11-19', endDate: '2026-11-24', accounts: ['mono:2', 'sb:1'] }));
   assert.strictEqual(created.status, 200);
@@ -124,6 +131,10 @@ try {
   });
   const hit = await live();
   assert.deepStrictEqual(hit, { categoryId: travelId, tripId, prevCategoryId: fallbackId, prevSource: 'fallback' });
+  for (const counterpartyAccount of [MEMBER_ACCOUNT.number, `NO11${MEMBER_ACCOUNT.number}`]) {
+    assert.strictEqual(await live({ account: 'sb:1', counterpartyAccount }), null, `household member's account ${counterpartyAccount}`);
+  }
+  assert.ok(await live({ account: 'sb:1', counterpartyAccount: '88880000018' }), "a stranger's account is still a trip purchase");
   assert.strictEqual(await live({ key: 'joker balestrand', guess: { categoryId: foodId, source: 'keyword' } }), null, 'known merchant');
   assert.strictEqual(await live({ account: 'mono:1' }), null, 'account not in the trip');
   assert.strictEqual(await live({ account: 'sb:2', bookedOnly: true }), null, 'pool account not in the trip');
@@ -178,6 +189,15 @@ try {
   }
   assert.deepStrictEqual(parseSeen((await prisma.appSetting.findUnique({ where: { key: SEEN_KEY } }))?.value).items, [], 'reservations consumed');
 
+  // a transfer to the other member's account: neither live ingest nor the preview takes it into the trip
+  const transfer = { ...sbItem(`Til: CHECK SPAREKONTO ${MEMBER_ACCOUNT.number}`, '72.19', '2026-11-22'), creditor_account: { other: { identification: MEMBER_ACCOUNT.number } } };
+  const s3 = await ingestTransaction(2, HOUSEHOLD, transfer, 1, new Map());
+  assert.strictEqual(s3.status, 'created'); testRowIds.push(s3.id!);
+  const r3 = await rowOf({ id: s3.id });
+  assert.deepStrictEqual([r3.categorySource, r3.tripId], ['fallback', null], 'household transfer is not filed to the trip');
+  const again: { id: number }[] = await (await previewRoute.GET(call('GET', `/api/trips/${tripId}/preview`), ctx(tripId))).json();
+  assert.ok(!again.some(c => c.id === s3.id), 'household transfer is not a preview candidate');
+
   // open-ended trip ("поки не вимкну") + "Завершити"
   await prisma.trip.update({ where: { id: tripId }, data: { endDate: null } });
   assert.ok(await live({ date: day('2026-12-30') }), 'open trip has no end');
@@ -210,6 +230,7 @@ try {
 } finally {
   if (handEdited !== null) await prisma.transaction.update({ where: { id: handEdited }, data: { categoryId: before.get(handEdited)!.categoryId, categorySource: before.get(handEdited)!.categorySource } });
   if (testRowIds.length) await prisma.transaction.deleteMany({ where: { id: { in: testRowIds } } });
+  await deleteMemberAccount();
   if (fxBefore) await prisma.appSetting.update({ where: { key: FX_KEY }, data: { value: fxBefore.value } });
   else await prisma.appSetting.deleteMany({ where: { key: FX_KEY } });
   if (seenBefore) await prisma.appSetting.upsert({ where: { key: SEEN_KEY }, update: { value: seenBefore.value }, create: { key: SEEN_KEY, value: seenBefore.value } });

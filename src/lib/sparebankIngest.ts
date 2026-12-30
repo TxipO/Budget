@@ -774,7 +774,7 @@ export async function ingestTransaction(userId: number, householdId: number, ite
   // after every transfer check above so a transfer is never a trip purchase.
   let trip: Awaited<ReturnType<typeof travelOverride>> = null;
   if (guessed && !existing && !isTransfer && txType === 'expense' && categorySource) {
-    trip = await travelOverride({ householdId, account: `sb:${selfAccountId}`, bookedOnly: !purchaseDate, date: storedDate, key: merchantKey, guess: { categoryId, source: categorySource } });
+    trip = await travelOverride({ householdId, account: `sb:${selfAccountId}`, bookedOnly: !purchaseDate, date: storedDate, key: merchantKey, guess: { categoryId, source: categorySource }, counterpartyAccount });
     if (trip) { categoryId = trip.categoryId; categorySource = 'travel'; }
   }
 
