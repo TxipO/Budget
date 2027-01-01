@@ -139,9 +139,9 @@ const LOCKED_ALLOWLIST = ['/lock', '/api/account/pin-unlock', '/api/account/logo
 // the one static theme-detection script in layout.tsx, but hashing was
 // tried here first and it broke ALL client-side interactivity in
 // production — hydration scripts got blocked, so no event handlers ever
-// attached, and clicking "Увійти" silently did nothing). Next.js
-// recognizes a nonce-based CSP response header and automatically applies
-// the same nonce to every script it injects itself.
+// attached, and clicking "Увійти" silently did nothing). Next.js applies
+// the nonce to every script it injects itself, but it reads it from the CSP
+// on the REQUEST headers — see the requestHeaders.set in middleware() below.
 function buildCsp(nonce: string, pathname: string): string {
   return [
     "default-src 'self'",
@@ -199,6 +199,14 @@ export async function middleware(req: NextRequest) {
 
   const secret = process.env.AUTH_SECRET;
   const { pathname } = req.nextUrl;
+  // The renderer takes the nonce for its own <script> tags from this request
+  // header. `next start` happens to copy the response CSP back onto the request,
+  // so leaving this out works locally, but on Vercel (2027-01-01) the scripts
+  // came out without a nonce, the browser blocked all of them and the whole app
+  // was dead. Same production-only rule as withCsp.
+  if (process.env.NODE_ENV === 'production') {
+    requestHeaders.set('Content-Security-Policy', buildCsp(nonce, pathname));
+  }
   if (PUBLIC_PATHS.some(p => pathname === p) || PUBLIC_PREFIXES.some(p => pathname.startsWith(p))) {
     return withCsp(NextResponse.next({ request: { headers: requestHeaders } }), nonce, pathname);
   }

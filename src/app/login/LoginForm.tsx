@@ -138,6 +138,7 @@ export default function LoginForm({ nonce, botUsername }: { nonce?: string; botU
     script.setAttribute('data-size', 'large');
     script.setAttribute('data-radius', '10');
     script.setAttribute('data-onauth', 'onTelegramAuth(user)');
+    script.onerror = () => setError('Не вдалося завантажити вхід через Telegram — увійдіть через email або PIN');
     script.setAttribute('data-request-access', 'write');
     container.appendChild(script);
     return () => { container.innerHTML = ''; };
@@ -228,7 +229,10 @@ export default function LoginForm({ nonce, botUsername }: { nonce?: string; botU
       if (res.ok) {
         window.location.href = '/';
       } else {
-        setError('Невірний PIN');
+        // Lockout (429) and server errors must not read as "wrong PIN" — the
+        // user would keep retyping a correct one.
+        const data = await res.json().catch(() => null);
+        setError(data?.error || 'Помилка сервера — спробуйте ще раз');
         setPin('');
       }
     } catch {
@@ -417,6 +421,8 @@ export default function LoginForm({ nonce, botUsername }: { nonce?: string; botU
                 <Send size={12} /> Перевірка Telegram…
               </div>
             )}
+            {/* With the PIN box open the same error renders next to it instead. */}
+            {error && !showPin && <div style={{ fontSize: 13, color: 'var(--c-neg-text)', textAlign: 'center' }}>{error}</div>}
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', color: 'var(--c-text-muted)', fontSize: 12 }}>
               <div style={{ flex: 1, height: 1, background: 'var(--c-border)' }} />
               або
@@ -434,6 +440,8 @@ export default function LoginForm({ nonce, botUsername }: { nonce?: string; botU
           <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 10 }}>
             <input
               className="input-field" type="email" value={emailInput} onChange={e => setEmailInput(e.target.value)}
+              // The surrounding form submits the PIN, so Enter here has to send the email itself.
+              onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); submitEmailRequest(); } }}
               placeholder="you@example.com"
             />
             {emailError && <div style={{ fontSize: 13, color: 'var(--c-neg-text)' }}>{emailError}</div>}
@@ -455,7 +463,7 @@ export default function LoginForm({ nonce, botUsername }: { nonce?: string; botU
         {!showPin ? (
           <button
             type="button"
-            onClick={() => setShowPin(true)}
+            onClick={() => { setError(''); setShowPin(true); }}
             style={{ background: 'none', border: 'none', color: 'var(--c-text-muted)', fontSize: 13, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6, padding: '10px 12px' }}
           >
             <Lock size={12} /> Увійти за PIN
