@@ -105,7 +105,12 @@ export async function getClientInfoCached(userId: number, token: string): Promis
     const c = JSON.parse(row.value) as { at: number; info: MonoClientInfo };
     if (Date.now() - c.at < CLIENT_INFO_CACHE_MS) return c.info;
   }
-  const raw = await getClientInfo(token);
+  return cacheClientInfo(userId, await getClientInfo(token));
+}
+
+// Also written on every balance refresh: balanceDrift reads the token's currency accounts from it.
+export async function cacheClientInfo(userId: number, raw: MonoClientInfo): Promise<MonoClientInfo> {
+  const key = `monoClientInfo:${userId}`;
   const info: MonoClientInfo = {
     clientId: raw.clientId, name: raw.name,
     accounts: (raw.accounts ?? []).map(a => ({ id: a.id, currencyCode: a.currencyCode, type: a.type, balance: a.balance, maskedPan: a.maskedPan?.slice(0, 1) })),

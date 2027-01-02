@@ -59,8 +59,8 @@ export function parseId(val: unknown): number | null {
   return typeof n === 'number' && Number.isInteger(n) && n > 0 && n <= 2147483647 ? n : null;
 }
 
-export function isValidType(val: unknown): val is 'income' | 'expense' | 'savings' | 'transfer' {
-  return val === 'income' || val === 'expense' || val === 'savings' || val === 'transfer';
+export function isValidType(val: unknown): val is 'income' | 'expense' | 'savings' | 'transfer' | 'external' {
+  return val === 'income' || val === 'expense' || val === 'savings' || val === 'transfer' || val === 'external';
 }
 
 export function isValidYear(val: unknown): val is number {

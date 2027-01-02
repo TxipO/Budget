@@ -1,6 +1,6 @@
 import { prisma } from '@/lib/prisma';
 import { decrypt } from '@/lib/crypto';
-import { getClientInfo, pickMonoAccount, findMonoClientConflict, recordMonoSyncError, MonobankError, type MonoClientInfo } from '@/lib/monobank';
+import { getClientInfo, cacheClientInfo, pickMonoAccount, findMonoClientConflict, recordMonoSyncError, MonobankError, type MonoClientInfo } from '@/lib/monobank';
 import { notifyHousehold } from '@/lib/telegramBot';
 import { MONO_CCY_NAMES } from '@/lib/monoIngest';
 
@@ -23,6 +23,7 @@ export async function refreshMonoBalance(userId: number, prefetched?: MonoClient
     const user = await prisma.user.findUnique({ where: { id: userId }, select: { monoTokenEnc: true, monoAccountId: true, monoClientId: true, householdId: true, name: true } });
     if (!user?.monoTokenEnc) return { ok: false, amount: null, currency: null, error: 'not connected' };
     const info = prefetched ?? await getClientInfo(decrypt(user.monoTokenEnc));
+    await cacheClientInfo(userId, info).catch(e => console.error('[monoBalance] client-info cache failed for user', userId, e));
     // Backfill/guard for users connected before monoClientId existed (both rows
     // were null, so connect's conflict check could never fire). Fail-open: a
     // clash only alerts (once per user+clientId), it never blocks the sync.

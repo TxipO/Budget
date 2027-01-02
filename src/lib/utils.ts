@@ -27,6 +27,7 @@ export const TYPE_LABELS: Record<string, string> = {
   expense: 'Витрати',
   savings: 'Збереження',
   transfer: 'Перекази',
+  external: 'Поза доходом',
 };
 
 export const TYPE_COLORS: Record<string, string> = {
@@ -34,6 +35,7 @@ export const TYPE_COLORS: Record<string, string> = {
   expense: '#EF4444',
   savings: '#F59E0B',
   transfer: '#64748B',
+  external: '#64748B',
 };
 
 export const CATEGORY_PALETTE = [

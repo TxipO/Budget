@@ -71,8 +71,8 @@ export default function AnalyticsPage() {
 
   const totalIncome   = data.reduce((s, d) => s + d.income, 0);
   const totalExpenses = data.reduce((s, d) => s + d.expenses, 0);
-  const totalSavings  = data.reduce((s, d) => s + d.savings, 0);
-  const totalBalance  = totalIncome - totalExpenses - totalSavings;
+  // From the months' own balance: it also counts money «Поза доходом».
+  const totalBalance  = data.reduce((s, d) => s + d.balance, 0);
   // The card shows what sits in the pots (sum of the pool rows under it), not the year's flow:
   // the flow skips pool corrections (e.g. BSU's opening balance), so it disagreed with the rows.
   const savedNow = savingsByCategory.reduce((s, c) => s + c.balance, 0);

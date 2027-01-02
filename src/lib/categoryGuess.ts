@@ -93,10 +93,11 @@ export type CategorySource = 'rule' | 'brand' | 'mcc' | 'keyword' | 'llm' | 'sel
 
 // A rule is learned from one direction, but the same merchant can also send money
 // back (a power company refunding): following it would count money received as
-// spent. 'savings' and 'transfer' categories fit both directions.
+// spent. 'savings' and 'transfer' categories fit both directions; 'external' is
+// only ever set by hand.
 // shortcut: one rule per (user, merchant), so a merchant can only be taught one direction; add direction to MonoCategoryRule's unique key when both need teaching.
 function fitsDirection(categoryType: string, txType: 'expense' | 'income'): boolean {
-  return categoryType !== (txType === 'income' ? 'expense' : 'income');
+  return categoryType !== 'external' && categoryType !== (txType === 'income' ? 'expense' : 'income');
 }
 
 // Ф1b (classification overhaul, 2026-09-15) — reuses the user's OWN learned

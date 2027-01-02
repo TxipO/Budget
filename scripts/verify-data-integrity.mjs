@@ -227,7 +227,10 @@ async function main() {
   // Hand-set rows are left alone; filtered in JS because SQL's != drops NULLs.
   // Mono stores no bank direction, but savingsWithdrawal=true marks incoming.
   const wrongDirection = txs.filter(t => {
-    if (t.isTransfer || t.categorySource === 'manual') return false;
+    if (t.isTransfer) return false;
+    // 'external' is only ever hand-set, so the manual exemption below can't apply to it.
+    if (t.category.type === 'external') return !!t.sbTransactionId?.includes('|DBIT|');
+    if (t.categorySource === 'manual') return false;
     if (t.source === 'mono') return t.savingsWithdrawal && t.category.type === 'expense';
     if (t.source !== 'sparebank') return false;
     return (t.sbTransactionId?.includes('|CRDT|') && t.category.type === 'expense')
@@ -306,7 +309,8 @@ async function main() {
     && !t.isTransfer && !t.poolCorrection && t.category.type !== 'transfer');
   const income = monthTxs.filter(t => t.category.type === 'income').reduce((s, t) => s + t.amount, 0);
   const expenses = monthTxs.filter(t => t.category.type === 'expense').reduce((s, t) => s + t.amount, 0);
-  console.log(`  current month (${y}-${String(m).padStart(2, '0')}) independently computed: income=${income}, expenses=${expenses}`);
+  const external = monthTxs.filter(t => t.category.type === 'external').reduce((s, t) => s + t.amount, 0);
+  console.log(`  current month (${y}-${String(m).padStart(2, '0')}) independently computed: income=${income}, expenses=${expenses}, external=${external}`);
 
   // ── Step 8: live API cross-check (optional — needs VERIFY_URL + VERIFY_PIN) ─
   step(8, 'Live API cross-check');
@@ -330,10 +334,10 @@ async function main() {
     else {
       const stats = await fetch(`${apiUrl}/api/stats?period=month&year=${y}&month=${m}`, { headers: { Cookie: cookie } }).then(r => r.json());
       // Float sums accumulate in different orders (DB vs API): compare to a cent, not with ===.
-      if (Math.abs(stats.income - income) < 0.01 && Math.abs(stats.expenses - expenses) < 0.01) {
-        pass(`live API (${apiUrl}) matches independent DB calculation: income=${stats.income}, expenses=${stats.expenses}`);
+      if (Math.abs(stats.income - income) < 0.01 && Math.abs(stats.expenses - expenses) < 0.01 && Math.abs((stats.external ?? 0) - external) < 0.01) {
+        pass(`live API (${apiUrl}) matches independent DB calculation: income=${stats.income}, expenses=${stats.expenses}, external=${stats.external ?? 0}`);
       } else {
-        fail(`live API returned income=${stats.income}, expenses=${stats.expenses} but direct DB calculation says income=${income}, expenses=${expenses} — investigate the API route's query logic`);
+        fail(`live API returned income=${stats.income}, expenses=${stats.expenses}, external=${stats.external} but direct DB calculation says income=${income}, expenses=${expenses}, external=${external} — investigate the API route's query logic`);
       }
     }
   }

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { badRequest, parseDate, parseId, parseAmount } from '@/lib/validate';
 import { merchantKeyOf, findSweepSiblings } from '@/lib/sweepSiblings';
-import { requireHouseholdId, isOwnedCategory, isOwnedUser } from '@/lib/household';
+import { requireHouseholdId, isOwnedUser } from '@/lib/household';
 
 export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -41,7 +41,8 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     if (!before || before.householdId !== householdId) {
       return NextResponse.json({ error: 'Транзакцію не знайдено' }, { status: 404 });
     }
-    if (!(await isOwnedCategory(householdId, newCategoryId))) return badRequest('Невалідна категорія');
+    const newCategory = await prisma.category.findFirst({ where: { id: newCategoryId, householdId }, select: { type: true } });
+    if (!newCategory) return badRequest('Невалідна категорія');
     // Owner of a bank-synced row is a fact about the bank account, not
     // something to edit: body.userId is IGNORED for mono/sparebank rows and the
     // stored owner kept. Root cause of repeated wrong-user attribution
@@ -73,7 +74,9 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     // lib/sweepSiblings.ts — see merchantKeyOf. Computed BEFORE the update
     // so the primary row's own categorySource can be set in the same write.
     const merchantKey = before.userId && categoryChanged ? merchantKeyOf(before) : null;
-    const shouldLearnRule = scope === 'merchant' && merchantKey !== null;
+    // Never for 'external': the same kind of P2P credit is often real income, so
+    // neither a rule nor a sweep may carry it over to other rows.
+    const shouldLearnRule = scope === 'merchant' && merchantKey !== null && newCategory.type !== 'external';
 
     // Any hand edit of a bank-sourced row (mono/sparebank/voice) that the
     // automation could otherwise silently undo on the next sync or match —

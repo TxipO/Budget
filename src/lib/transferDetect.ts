@@ -1,5 +1,6 @@
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
+import { normalizeAccount } from '@/lib/billHistory';
 
 // Cross-BANK same-person transfer detection — a third variant alongside
 // SpareBank's own-account matching (findTransferCounterpartAccountId in
@@ -293,6 +294,40 @@ export async function settleCrossBankPartner(partnerId: number, db: Prisma.Trans
   });
 }
 
+// Own Monobank top-ups: SpareBank shows them as "MONO*<the sender's bank name>". Who that name belongs to is
+// LEARNED, not configured: a SpareBank row whose counterparty account is a household member's carries it.
+const nameKey = (name: string) => name.toLowerCase().split(/[\s,]+/).filter(Boolean).sort().join(' ');
+
+export async function memberBankNames(householdId: number): Promise<Map<string, number>> {
+  const accounts = await prisma.sparebankAccount.findMany({ where: { user: { householdId } }, select: { userId: true, identification: true, iban: true } });
+  const owners = new Map<string, number[]>();
+  for (const a of accounts) {
+    for (const n of [normalizeAccount({ iban: a.iban }), normalizeAccount({ other: { identification: a.identification } })]) {
+      if (n) owners.set(n, [...(owners.get(n) ?? []), a.userId]);
+    }
+  }
+  const rows = await prisma.transaction.findMany({
+    where: { householdId, source: 'sparebank', sbCounterpartyAccount: { in: [...owners.keys()] } },
+    select: { sbCounterparty: true, sbCounterpartyAccount: true },
+    distinct: ['sbCounterparty', 'sbCounterpartyAccount'],
+  });
+  const found = new Map<string, Set<number>>();
+  for (const r of rows) {
+    const key = nameKey(r.sbCounterparty ?? '');
+    if (!key.includes(' ') || /\d/.test(key)) continue; // one word or a reference number is not a person's name
+    const users = found.get(key) ?? new Set<number>();
+    for (const u of owners.get(r.sbCounterpartyAccount!) ?? []) users.add(u);
+    found.set(key, users);
+  }
+  return new Map([...found].filter(([, u]) => u.size === 1).map(([key, u]) => [key, [...u][0]]));
+}
+
+// The household member a "MONO*<name>" SpareBank credit comes from, or null.
+export function topUpOwner(text: string | null, names: Map<string, number>): number | null {
+  const m = /^MONO\*(.+)$/i.exec((text ?? '').trim());
+  return m ? names.get(nameKey(m[1])) ?? null : null;
+}
+
 // Fee for a confirmed cross-bank pair. Both legs are excluded from totals
 // (isTransfer), so the intermediary's cut — outgoing NOK minus incoming NOK —
 // would be counted nowhere (real: Paysend 1650 out / 1585.56 in = 64.44).
@@ -307,6 +342,11 @@ const FEE_CATEGORY_NAMES = ['Комісії', 'Кредит', 'Незрозум�
 const MAX_FEE_RATIO = CROSS_BANK_AMOUNT_TOLERANCE;
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
+
+export async function feeCategoryId(householdId: number, db: Prisma.TransactionClient = prisma): Promise<number | null> {
+  const cats = await db.category.findMany({ where: { householdId, type: 'expense', isActive: true, name: { in: FEE_CATEGORY_NAMES } }, select: { id: true, name: true } });
+  return FEE_CATEGORY_NAMES.map(n => cats.find(c => c.name === n)).find(Boolean)?.id ?? null;
+}
 
 // Call after BOTH legs are persisted and flipped. Safe to call repeatedly and
 // from either ingest order: idempotent via the `(#<outId> →` marker in details.
@@ -334,16 +374,15 @@ export async function ensureCrossBankFee(legAId: number, legBId: number, db: Pri
   const existing = await db.transaction.findFirst({ where: { householdId: out.householdId, source: 'fee', details: { contains: marker } }, select: { id: true } });
   if (existing) return null;
 
-  const cats = await db.category.findMany({ where: { householdId: out.householdId, type: 'expense', isActive: true, name: { in: FEE_CATEGORY_NAMES } }, select: { id: true, name: true } });
-  const cat = FEE_CATEGORY_NAMES.map(n => cats.find(c => c.name === n)).find(Boolean);
-  if (!cat) return null;
+  const categoryId = await feeCategoryId(out.householdId, db);
+  if (categoryId === null) return null;
 
   const word = TRANSFER_INTERMEDIARY_KEYWORDS.exec(legs.map(l => `${l.details} ${l.sbCounterparty ?? ''} ${l.monoMerchant ?? ''}`).join(' '))?.[0];
   const created = await db.transaction.create({
     data: {
       householdId: out.householdId,
       date: out.date,
-      categoryId: cat.id,
+      categoryId,
       categorySource: 'fee',
       amount: fee,
       details: `Комісія ${word ? word.toUpperCase() : 'переказу'} ${marker} #${inc.id})`,

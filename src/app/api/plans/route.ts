@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { badRequest, isValidYear, isValidMonth, parseId, parseAmount } from '@/lib/validate';
-import { requireHouseholdId, isOwnedCategory } from '@/lib/household';
+import { requireHouseholdId } from '@/lib/household';
 
 export async function GET(req: NextRequest) {
   try {
@@ -49,7 +49,9 @@ export async function POST(req: NextRequest) {
     // confirm it belongs to THIS caller's household — otherwise this upsert
     // could silently overwrite another household's plan for their own
     // category id.
-    if (!(await isOwnedCategory(householdId, catId))) return badRequest('Невалідна категорія');
+    // 'external' money («Поза доходом») is never plannable.
+    const plannable = await prisma.category.findFirst({ where: { id: catId, householdId, type: { not: 'external' } }, select: { id: true } });
+    if (!plannable) return badRequest('Невалідна категорія');
 
     const plan = await prisma.monthlyPlan.upsert({
       where: { year_month_categoryId: { year, month, categoryId: catId } },

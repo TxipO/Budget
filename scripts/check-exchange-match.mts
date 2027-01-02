@@ -1,7 +1,7 @@
 // Pure-logic check for lib/exchangeMatch.ts and the drift decision in lib/balanceDrift.ts (no DB).
 // Run: npx tsx scripts/check-exchange-match.mts
 import assert from 'node:assert';
-import { findExchangeMatches, splitShares, offsetAmount, bestOutSubset, type ExRow } from '../src/lib/exchangeMatch';
+import { findExchangeMatches, findTopUpMatches, splitShares, offsetAmount, bestOutSubset, type ExRow } from '../src/lib/exchangeMatch';
 import { driftStep, type DriftState } from '../src/lib/balanceDrift';
 
 let nextId = 1;
@@ -91,6 +91,50 @@ assert.strictEqual(findExchangeMatches([...case1211.map(a => row(D, a)), row(D, 
   // exactly 1000 away is not "more than 1000"
   assert.strictEqual(driftStep({ baseline: 0, since: 'x', streak: 2 }, 1000, 'y').alert, null);
   assert.deepStrictEqual(driftStep({ baseline: 0, since: 'x', streak: 2 }, -1000.01, 'y').alert, { change: -1000.01, since: 'x' });
+}
+
+// own Monobank top-ups: one card debit, own money arriving on SpareBank (owner = the member the bank names)
+{
+  const out = (day: number, amount: number, cardText = true, owner = 1) => ({ ...row(day, amount), owner, cardText });
+  const credit = (day: number, amount: number, owner = 1) => ({ ...row(day, amount), owner });
+  const brief = (m: ReturnType<typeof findTopUpMatches>) => m.map(x => [x.outId, x.inIds, x.sure, x.partial]);
+  {
+    // converted to a foreign currency first, only part of it sent on the next day in two halves
+    const big = out(D, 20000), small = out(D - 1, 320, true, 2);
+    const a = credit(D + 1, 3800), b = credit(D + 1, 3800), c = credit(D, 300, 2);
+    const m = findTopUpMatches([big, small], [a, b, c]);
+    assert.deepStrictEqual(brief(m), [[small.id, [c.id], true, false], [big.id, [a.id, b.id], false, true]]);
+    assert.deepStrictEqual([m[1].inTotal, m[1].outTotal, m[1].day], [7600, 20000, D + 1]);
+  }
+  {
+    // two debits that the same two credits could explain: both are asked
+    const o1 = out(D, 320), o2 = out(D, 318), a = credit(D, 300), b = credit(D + 1, 299);
+    assert.deepStrictEqual(findTopUpMatches([o1, o2], [a, b]).map(x => [x.sure, x.partial]), [[false, false], [false, false]]);
+  }
+  {
+    // two debits far apart in size, each with its own credit: both need no question
+    const o1 = out(D, 1000), o2 = out(D, 500), a = credit(D, 940), b = credit(D, 470);
+    assert.deepStrictEqual(brief(findTopUpMatches([o1, o2], [a, b])), [[o1.id, [a.id], true, false], [o2.id, [b.id], true, false]]);
+  }
+  {
+    // one credit, two debits: the closer one gets it, as a question
+    const o1 = out(D, 330), o2 = out(D, 320), a = credit(D, 300);
+    assert.deepStrictEqual(brief(findTopUpMatches([o1, o2], [a])), [[o2.id, [a.id], false, false]]);
+  }
+  // the same sum on two days: which one it was is unclear
+  assert.deepStrictEqual(findTopUpMatches([out(D, 320)], [credit(D, 300), credit(D + 2, 300)]).map(x => x.sure), [false]);
+  // no card text: a full match is still asked, a partial one is not
+  assert.deepStrictEqual(findTopUpMatches([out(D, 320, false)], [credit(D, 300)]).map(x => x.sure), [false]);
+  assert.deepStrictEqual(findTopUpMatches([out(D, 20000, false)], [credit(D, 3800)]), []);
+  // partial below the minimum total, someone else's money, outside [-1, +5] days
+  assert.deepStrictEqual(findTopUpMatches([out(D, 5000)], [credit(D, 900)]), []);
+  assert.deepStrictEqual(findTopUpMatches([out(D, 320)], [credit(D, 300, 2)]), []);
+  assert.deepStrictEqual(findTopUpMatches([out(D, 320)], [credit(D - 2, 300), credit(D + 6, 300)]), []);
+  assert.strictEqual(findTopUpMatches([out(D, 320)], [credit(D - 1, 300)]).length, 1);
+  assert.strictEqual(findTopUpMatches([out(D, 320)], [credit(D + 5, 300)]).length, 1);
+  // the minimum total stays the default elsewhere
+  assert.strictEqual(bestOutSubset([row(D, 300)], 300), null);
+  assert.strictEqual(bestOutSubset([row(D, 300)], 300, 0)?.total, 300);
 }
 
 console.log('check-exchange-match: ok');

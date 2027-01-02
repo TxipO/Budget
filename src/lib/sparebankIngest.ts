@@ -56,11 +56,12 @@ function stripCardAuthEnvelope(text: string): string {
   return dateStampMatch ? dateStampMatch[1].trim() : text;
 }
 
-// Other household members' hand-added pots. Never synced, so the sender's row is the only one there will be;
-// a member's SYNCED account delivers its own leg, and matching it too would count the money twice.
-export function memberManualPools(userId: number, householdId: number): Prisma.SparebankAccountWhereInput {
-  return { userId: { not: userId }, user: { householdId }, accountUid: { startsWith: 'manual:' }, category: { isActive: true, type: 'savings' } };
-}
+// Accounts a transfer can be aimed at, one's own or a household member's. A hand-added account (Settings,
+// "manual:" uid) is never synced but is a valid target; a pool-mapped one stays a target even when sync was
+// switched off or its uid rotated on reconnect.
+export const TRANSFER_TARGET: Prisma.SparebankAccountWhereInput = {
+  OR: [{ syncEnabled: true }, { accountUid: { startsWith: 'manual:' } }, { categoryId: { not: null } }],
+};
 
 // True ONLY when the counterparty account is ALSO syncEnabled — i.e. this
 // transfer will independently produce its OWN row on the other side too, so
@@ -86,7 +87,7 @@ export function memberManualPools(userId: number, householdId: number): Prisma.S
 // user without hardcoding anything about who they are. Confirmed live
 // 2026-08-01: SpareBank 1 populates account_id.other.identification, a
 // BBAN-style local number, more reliably than iban on these fields.
-async function findTransferCounterpartAccountId(userId: number, householdId: number, counterpart: SbAccountId | null | undefined): Promise<number | null> {
+async function findTransferCounterpartAccount(userId: number, householdId: number, counterpart: SbAccountId | null | undefined): Promise<{ id: number; userId: number } | null> {
   if (!counterpart) return null;
   const identification = counterpart.other?.identification;
   const iban = counterpart.iban;
@@ -95,24 +96,13 @@ async function findTransferCounterpartAccountId(userId: number, householdId: num
     ...(identification ? [{ identification }] : []),
     ...(iban ? [{ iban }] : []),
   ];
-  const own = await prisma.sparebankAccount.findFirst({
-    where: {
-      userId,
-      AND: [
-        // A hand-added account (Settings, "manual:" uid) is never synced but is a valid transfer target.
-        // A pool-mapped account stays a target even when sync was switched off or its uid rotated on reconnect.
-        { OR: [{ syncEnabled: true }, { accountUid: { startsWith: 'manual:' } }, { categoryId: { not: null } }] },
-        { OR: sameNumber },
-      ],
-    },
-    select: { id: true },
-  });
-  const match = own ?? await prisma.sparebankAccount.findFirst({
-    where: { ...memberManualPools(userId, householdId), OR: sameNumber },
+  const find = (scope: Prisma.SparebankAccountWhereInput) => prisma.sparebankAccount.findFirst({
+    where: { AND: [scope, TRANSFER_TARGET, { OR: sameNumber }] },
     orderBy: { id: 'asc' },
-    select: { id: true },
+    select: { id: true, userId: true },
   });
-  return match?.id ?? null;
+  // One's own account wins over a member's one with the same number.
+  return await find({ userId }) ?? find({ user: { householdId } });
 }
 
 // entry_reference ("<date>-<sequence-within-day>") is NOT used for dedup at
@@ -527,8 +517,8 @@ export async function ingestTransaction(userId: number, householdId: number, ite
   // transfer category, for the account that isn't the reference side.
   let savingsWithdrawal = txType === 'income';
 
-  // Is the OTHER side of this transaction one of this same user's own known
-  // accounts (or a household member's hand-added pot)? DBIT's counterparty
+  // Is the OTHER side of this transaction one of the household's known
+  // accounts (this user's own or a member's)? DBIT's counterparty
   // is who received it (creditor_account); CRDT's is who sent it
   // (debtor_account) — the account being synced is never its own
   // counterparty, so no need to exclude it explicitly.
@@ -536,7 +526,8 @@ export async function ingestTransaction(userId: number, householdId: number, ite
   // its own comment on why a self-transfer's account numbers can arrive
   // only on a LATER re-fetch of the same already-stored transaction).
   const counterpartAccount = txType === 'expense' ? item.creditor_account : item.debtor_account;
-  const transferAccountId = await findTransferCounterpartAccountId(userId, householdId, counterpartAccount);
+  const transferAccount = await findTransferCounterpartAccount(userId, householdId, counterpartAccount);
+  const transferAccountId = transferAccount?.id ?? null;
   const counterpartyAccount = normalizeAccount(counterpartAccount);
 
   let existing = await prisma.transaction.findFirst({
@@ -661,7 +652,7 @@ export async function ingestTransaction(userId: number, householdId: number, ite
   let companionCategoryId: number | null = null; // see the pool -> manual pool note in the transfer branch
 
   if (transferAccountId !== null) {
-    // Known movement between this user's own accounts. Ф2 (2026-08-29): ask
+    // Known movement between the household's accounts. Ф2 (2026-08-29): ask
     // the two real SparebankAccount rows directly whether either of them IS
     // a tracked savings pool (SparebankAccount.categoryId, set once by the
     // user in Settings) — an explicit fact, not a guess. Replaces the old
@@ -688,7 +679,8 @@ export async function ingestTransaction(userId: number, householdId: number, ite
       if (selfIsPool) savingsWithdrawal = !savingsWithdrawal;
       const oppositeIndicator = item.credit_debit_indicator === 'CRDT' ? 'DBIT' : 'CRDT';
       const mirrorKey = `${buildSbContentKeyBase(transferAccountId, dateStr, oppositeIndicator, amountOriginal)}#${occurrence}`;
-      const mirrorId = await findSavingsTransferMirror(userId, poolCategoryId, savingsWithdrawal, mirrorKey);
+      // The mirror row is stored under whoever owns the counterpart account.
+      const mirrorId = await findSavingsTransferMirror(transferAccount!.userId, poolCategoryId, savingsWithdrawal, mirrorKey);
       categoryId = poolCategoryId;
       // Only the SECOND leg to actually sync gets excluded — see
       // findSavingsTransferMirror's own comment on why blindly excluding

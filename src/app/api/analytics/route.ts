@@ -66,7 +66,7 @@ export async function GET(req: NextRequest) {
     const savingsWithBank = savingsByCategory.map(s => ({ ...s, bank: year >= nowYear ? bankByCategory.get(s.categoryId) ?? null : null })); // today's bank balance vs a past year's end would show a bogus diff
 
     const months = Array.from({ length: 12 }, () => ({
-      income: 0, expenses: 0, savings: 0, balance: 0,
+      income: 0, external: 0, expenses: 0, savings: 0, balance: 0,
     }));
 
     // per-month per-category expense sums for MoM insight
@@ -89,10 +89,11 @@ export async function GET(req: NextRequest) {
         }
       }
       if (type === 'savings') { months[m].savings  += savingsAmount(tx); }
+      if (type === 'external') { months[m].external += tx.amount; }
     }
 
     for (const m of months) {
-      m.balance = m.income - m.expenses - m.savings;
+      m.balance = m.income + m.external - m.expenses - m.savings;
     }
 
     // --- Insights ---
@@ -102,7 +103,7 @@ export async function GET(req: NextRequest) {
     const ccy = (await prisma.household.findUnique({ where: { id: householdId }, select: { currency: true } }))?.currency;
     // formatMoney drops the sign, so a negative (e.g. a refund-heavy top category) keeps its minus here.
     const fmt = (n: number) => (Math.round(n) < 0 ? '-' : '') + formatMoney(n, ccy ?? undefined);
-    const active = months.map((m, i) => ({ ...m, i })).filter(m => m.income > 0 || m.expenses > 0 || m.savings > 0);
+    const active = months.map((m, i) => ({ ...m, i })).filter(m => m.income > 0 || m.external > 0 || m.expenses > 0 || m.savings > 0);
 
     if (active.length > 0) {
       // Most expensive month

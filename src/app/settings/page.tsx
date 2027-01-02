@@ -814,6 +814,7 @@ export default function SettingsPage() {
     { type: 'income', label: 'Дохід', color: 'var(--c-income-num)' },
     { type: 'expense', label: 'Витрати', color: 'var(--c-expense-num)' },
     { type: 'savings', label: 'Збереження', color: 'var(--c-savings-num)' },
+    { type: 'external', label: 'Поза доходом', color: 'var(--c-text-sec)' },
   ];
 
   return (
@@ -1446,6 +1447,7 @@ export default function SettingsPage() {
               <option value="income">Дохід</option>
               <option value="expense">Витрати</option>
               <option value="savings">Збереження</option>
+              <option value="external">Поза доходом</option>
             </select>
           </div>
           <div>
@@ -1508,6 +1510,7 @@ export default function SettingsPage() {
               </h2>
             </div>
             {type === 'expense' && <p className="d-note" style={{ margin: '-4px 0 10px' }}>Замок — режими не чіпають категорію: режим подорожі не переносить сюди витрати.</p>}
+            {type === 'external' && <p className="d-note" style={{ margin: '-4px 0 10px' }}>Гроші, які зайшли, але не зароблені: збільшують залишок, та не входять у дохід і план.</p>}
             {items.length === 0 && <div className="d-empty" style={{ minHeight: 64 }}>Немає категорій</div>}
             <div style={{ display: 'flex', flexDirection: 'column' }}>
               {items.map(cat => (
