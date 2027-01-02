@@ -160,9 +160,16 @@ export async function GET(req: NextRequest) {
 
       // What actually sits in savings now (sum of the pots' balances at the year's end)
       const totalSaved = savingsByCategory.reduce((s, c) => s + c.balance, 0);
-      // ...and that as a share of the year's whole household income
-      const yearIncome = months.reduce((s, m) => s + m.income, 0);
-      const pct = yearIncome > 0 ? ` (${Math.round((totalSaved / yearIncome) * 100)}% річного доходу)` : '';
+      // ...and that as a share of a year's household income. The running year is not a year yet: in January
+      // the pots of all time would be set against a few days of income, so it uses the last 12 months instead.
+      const running = year === nowYear;
+      const yearIncome = running
+        ? (await prisma.transaction.findMany({
+            where: { householdId, date: { gte: new Date(Date.UTC(nowYear, now.getUTCMonth() - 11, 1)), lt: yearEnd }, category: { type: 'income' } },
+            select: { amount: true, isTransfer: true, poolCorrection: true, category: { select: { type: true } } },
+          })).filter(isBudgetRelevant).reduce((s, t) => s + t.amount, 0)
+        : months.reduce((s, m) => s + m.income, 0);
+      const pct = yearIncome > 0 ? ` (${Math.round((totalSaved / yearIncome) * 100)}% ${running ? 'доходу за останні 12 місяців' : 'річного доходу'})` : '';
       if (totalSaved > 0) insights.push({ text: `${year >= nowYear ? 'Зараз у заощадженнях' : `У заощадженнях на кінець ${year}`}: ${fmt(totalSaved)}${pct}`, tone: 'good' });
     }
 
