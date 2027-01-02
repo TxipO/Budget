@@ -1,7 +1,9 @@
 import { createHash } from 'crypto';
 import { prisma } from '@/lib/prisma';
 import { getTransactions, type Psu } from '@/lib/enableBanking';
-import { sbDescription, memberManualPools } from '@/lib/sparebankIngest';
+import { sbDescription, TRANSFER_TARGET } from '@/lib/sparebankIngest';
+import { memberBankNames, topUpOwner } from '@/lib/transferDetect';
+import { hasOpenTopUp } from '@/lib/exchange';
 import { getCachedExchangeRate, ISO_4217 } from '@/lib/monobank';
 import { numericForCurrency } from '@/lib/currencies';
 import { roundMoney } from '@/lib/validate';
@@ -65,7 +67,8 @@ export async function loadSparebankPending(userId: number, householdId: number, 
     const rate = targetCcy === ISO_4217.NOK ? 1 : await getCachedExchangeRate(ISO_4217.NOK, targetCcy);
     const dateFrom = new Date(Date.now() - LOOKBACK_DAYS * 24 * 3600 * 1000).toISOString().slice(0, 10);
 
-    const own = await prisma.sparebankAccount.findMany({ where: { OR: [{ userId }, memberManualPools(userId, householdId)] }, select: { identification: true, iban: true } });
+    const own = await prisma.sparebankAccount.findMany({ where: { OR: [{ userId }, { user: { householdId }, ...TRANSFER_TARGET }] }, select: { identification: true, iban: true } });
+    const bankNames = await memberBankNames(householdId);
     const ownAccounts = new Set(own.flatMap(a => [a.identification, a.iban]).filter((v): v is string => !!v));
     const items: SbPendingItem[] = [];
     const debits: SeenReservation[] = [];
@@ -79,8 +82,8 @@ export async function loadSparebankPending(userId: number, householdId: number, 
           // PDNG/HOLD count as pending, anything else (BOOK/CNCL/RJCT/...) is not a reservation.
           const credit = item.credit_debit_indicator === 'CRDT';
           if ((!credit && item.credit_debit_indicator !== 'DBIT') || (item.status && item.status !== 'PDNG' && item.status !== 'HOLD')) continue;
-          // A move to/from one of the user's own accounts or a member's hand-added pot (e.g. into savings/BSU) is not
-          // spending/income; the booked ingest files it as a savings deposit. SpareBank often omits the counterparty
+          // A move to/from one of the household's accounts (e.g. into savings/BSU) is not
+          // spending/income; the booked ingest files it as a transfer or a savings deposit. SpareBank often omits the counterparty
           // account on PDNG, hence the text.
           const peerAcct = credit
             ? item.debtor_account?.other?.identification ?? item.debtor_account?.iban
@@ -95,6 +98,9 @@ export async function loadSparebankPending(userId: number, householdId: number, 
           const time = Math.floor(new Date(`${dateStr}T00:00:00Z`).getTime() / 1000);
           if (!Number.isFinite(time)) { complete = false; continue; }
           const { details } = sbDescription(item, credit ? 'income' : 'expense');
+          // The rest of a confirmed top-up: its Monobank debit is already a transfer, so the money already counts as own.
+          const owner = credit ? topUpOwner(details, bankNames) : null;
+          if (owner !== null && await hasOpenTopUp(householdId, owner)) continue;
           const amount = roundMoney(Math.abs(raw) * rate);
           // Content only: the bank encrypts entry_reference anew on every fetch, which orphaned category intents.
           const base = createHash('sha1').update(`${accountUid}|${dateStr}|${raw}|${details}`).digest('hex').slice(0, 12);

@@ -52,14 +52,14 @@ export async function POST(req: NextRequest) {
         select: { id: true, isTransfer: true, merchantText: true, details: true, amount: true, date: true, category: { select: { type: true } } },
       });
       const probe = { holdId, merchantText: hold.description, amount: hold.amount, holdTime };
-      const hit = cands.find(c => c.category.type !== 'income' && matchIntent([probe], { id: '', description: c.merchantText ?? c.details, amount: c.amount, time: c.date }, SB_TOLERANCE));
+      const hit = cands.find(c => !['income', 'external'].includes(c.category.type) && matchIntent([probe], { id: '', description: c.merchantText ?? c.details, amount: c.amount, time: c.date }, SB_TOLERANCE));
       settled = hit ? { ...hit, monoMerchant: null } : null;
     }
     if (!hold && !settled) return NextResponse.json({ error: 'Покупка вже не очікує підтвердження' }, { status: 404 });
 
     // expense/income/savings only — 'transfer' is detected, never picked; active only. A settled
     // row also keeps ingest's rule: an income row cannot take an expense category and vice versa.
-    const rowType = settled?.category.type === 'income' ? 'income' : 'expense';
+    const rowType = ['income', 'external'].includes(settled?.category.type ?? '') ? 'income' : 'expense';
     const cat = await prisma.category.findFirst({ where: { id: categoryId, householdId, isActive: true, type: { in: settled ? [rowType, 'savings'] : ['expense', 'income', 'savings'] } }, select: { id: true } });
     if (!cat) return badRequest('Невалідна категорія');
 

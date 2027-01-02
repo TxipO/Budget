@@ -38,6 +38,19 @@ export function isBudgetRelevant(t: { isTransfer: boolean; poolCorrection: boole
   return !t.isTransfer && !t.poolCorrection && t.category.type !== 'transfer';
 }
 
+// What one budget-relevant row does to the free balance. 'external' («Поза доходом»)
+// is real money that came in without being earned: it raises the balance, but is
+// never income, so every income sum simply doesn't pick it up.
+export function freeBalanceDelta(t: { amount: number; savingsWithdrawal: boolean; category: { type: string } }): number {
+  switch (t.category.type) {
+    case 'income':
+    case 'external': return t.amount;
+    case 'expense': return -t.amount;
+    case 'savings': return -savingsAmount(t);
+    default: return 0;
+  }
+}
+
 export function isCurrentMonth(year: number, month1: number, now: Date): boolean {
   return year === now.getUTCFullYear() && month1 === now.getUTCMonth() + 1;
 }

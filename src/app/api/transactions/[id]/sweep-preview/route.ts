@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { badRequest, isPositiveInt } from '@/lib/validate';
-import { requireHouseholdId, isOwnedCategory } from '@/lib/household';
+import { requireHouseholdId } from '@/lib/household';
 import { merchantKeyOf, findSweepSiblings } from '@/lib/sweepSiblings';
 
 // Read-only: what would "apply to every transaction from this merchant" do if
@@ -24,9 +24,11 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     if (!row || row.householdId !== householdId) {
       return NextResponse.json({ error: 'Транзакцію не знайдено' }, { status: 404 });
     }
-    if (!(await isOwnedCategory(householdId, newCategoryId))) return badRequest('Невалідна категорія');
+    const target = await prisma.category.findFirst({ where: { id: newCategoryId, householdId }, select: { type: true } });
+    if (!target) return badRequest('Невалідна категорія');
 
-    const merchantKey = row.userId && newCategoryId !== row.categoryId ? merchantKeyOf(row) : null;
+    // 'external' is always a one-off (see PUT): nothing to ask about.
+    const merchantKey = row.userId && newCategoryId !== row.categoryId && target.type !== 'external' ? merchantKeyOf(row) : null;
     if (!merchantKey) return NextResponse.json({ applicable: false });
 
     const [siblings, rule] = await Promise.all([

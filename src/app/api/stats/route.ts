@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireHouseholdId } from '@/lib/household';
-import { savingsAmount, isBudgetRelevant, comparableCutoffDay } from '@/lib/budgetRules';
+import { savingsAmount, isBudgetRelevant, comparableCutoffDay, freeBalanceDelta } from '@/lib/budgetRules';
 import { computeSavingsByCategory } from '@/lib/savingsBreakdown';
 
 const MONTHS_SHORT = ['Січ','Лют','Бер','Кві','Тра','Чер','Лип','Сер','Вер','Жов','Лис','Гру'];
@@ -29,6 +29,7 @@ async function sumByType(householdId: number, start: Date, end: Date) {
   const income   = budgetTxs.filter(t => t.category.type === 'income')  .reduce((s, t) => s + t.amount, 0);
   const expenses = budgetTxs.filter(t => t.category.type === 'expense') .reduce((s, t) => s + t.amount, 0);
   const savings  = budgetTxs.filter(t => t.category.type === 'savings') .reduce((s, t) => s + savingsAmount(t), 0);
+  const external = budgetTxs.filter(t => t.category.type === 'external').reduce((s, t) => s + t.amount, 0);
   // Deliberately from the FULL `txs`, not `budgetTxs` — isBudgetRelevant
   // excludes every 'transfer'-type row by design (see its own comment), so
   // this is the one sum that has to read type 'transfer' rows directly.
@@ -37,7 +38,8 @@ async function sumByType(householdId: number, start: Date, end: Date) {
   // (savingsWithdrawal: false) leg of each pair is counted, same
   // "count each real movement once" reasoning as savingsAmount().
   const transfers = txs.filter(t => t.category.type === 'transfer' && !t.savingsWithdrawal).reduce((s, t) => s + t.amount, 0);
-  return { income, expenses, savings, transfers, balance: income - expenses - savings, txs: budgetTxs };
+  const balance = budgetTxs.reduce((s, t) => s + freeBalanceDelta(t), 0);
+  return { income, external, expenses, savings, transfers, balance, txs: budgetTxs };
 }
 
 export async function GET(req: NextRequest) {
@@ -112,19 +114,21 @@ export async function GET(req: NextRequest) {
   const current = await sumByType(householdId, rangeStart, rangeEnd);
   const prev    = period !== 'all' ? await sumByType(householdId, prevStart, prevEnd) : null;
 
-  const { income, expenses, savings, transfers, balance, txs } = current;
+  const { income, external, expenses, savings, transfers, balance, txs } = current;
 
   // Cumulative balance
   const allTxs = await prisma.transaction.findMany({
     where: { householdId, date: { lt: rangeEnd } },
     include: { category: true },
   });
-  const cumBalance = allTxs.filter(isBudgetRelevant).reduce((s, t) => {
-    if (t.category.type === 'income')  return s + t.amount;
-    if (t.category.type === 'expense') return s - t.amount;
-    if (t.category.type === 'savings') return s - savingsAmount(t);
-    return s;
-  }, 0);
+  const cumBalance = allTxs.filter(isBudgetRelevant).reduce((s, t) => s + freeBalanceDelta(t), 0);
+
+  // Not-earned money by category, shown next to the free balance it is part of.
+  const externalAgg: Record<number, { name: string; amount: number }> = {};
+  for (const t of txs.filter(t => t.category.type === 'external')) {
+    (externalAgg[t.categoryId] ??= { name: t.category.name, amount: 0 }).amount += t.amount;
+  }
+  const externalByCategory = Object.values(externalAgg).sort((a, b) => b.amount - a.amount);
 
   // Category breakdown (expenses) + plan
   const expenseByCategory: Record<number, { categoryId: number; name: string; amount: number; color: string; icon: string; planned: number }> = {};
@@ -136,18 +140,19 @@ export async function GET(req: NextRequest) {
   });
 
   // Per-user breakdown for the period (хто скільки)
-  const userAgg = new Map<string, { name: string; income: number; expenses: number; savings: number }>();
+  const userAgg = new Map<string, { name: string; income: number; external: number; expenses: number; savings: number }>();
   for (const t of txs) {
     const key = t.user?.name ?? '__shared__';
     const label = t.user?.name ?? 'Спільні';
-    if (!userAgg.has(key)) userAgg.set(key, { name: label, income: 0, expenses: 0, savings: 0 });
+    if (!userAgg.has(key)) userAgg.set(key, { name: label, income: 0, external: 0, expenses: 0, savings: 0 });
     const bucket = userAgg.get(key)!;
     if (t.category.type === 'income')  bucket.income   += t.amount;
     if (t.category.type === 'expense') bucket.expenses += t.amount;
     if (t.category.type === 'savings') bucket.savings  += savingsAmount(t);
+    if (t.category.type === 'external') bucket.external += t.amount;
   }
   const byUser = [...userAgg.values()]
-    .map(u => ({ ...u, net: u.income - u.expenses - u.savings }))
+    .map(u => ({ ...u, net: u.income + u.external - u.expenses - u.savings }))
     .sort((a, b) => b.income + b.expenses - (a.income + a.expenses));
 
   // Attach monthly plans for the period
@@ -183,7 +188,7 @@ export async function GET(req: NextRequest) {
     const sav = mTxs.filter(t => t.category.type === 'savings').reduce((s, t) => s + savingsAmount(t), 0);
     trend.push({
       month: MONTHS_SHORT[d.getUTCMonth()] + (period === 'year' || period === 'all' ? ` '${String(d.getUTCFullYear()).slice(2)}` : ''),
-      income: inc, expenses: exp, savings: sav, balance: inc - exp - sav,
+      income: inc, expenses: exp, savings: sav, balance: mTxs.reduce((s, t) => s + freeBalanceDelta(t), 0),
     });
   }
 
@@ -230,9 +235,9 @@ export async function GET(req: NextRequest) {
   const pools = computeSavingsByCategory(allTxs).map(({ categoryId, name, balance }) => ({ categoryId, name, balance }));
 
   return NextResponse.json({
-    income, expenses, savings, transfers, balance, cumBalance, pools,
+    income, external, externalByCategory, expenses, savings, transfers, balance, cumBalance, pools,
     byCategory, byUser, trend, recent, lastByUser,
-    prev: prev ? { income: prev.income, expenses: prev.expenses, savings: prev.savings, transfers: prev.transfers, balance: prev.balance } : null,
+    prev: prev ? { income: prev.income, external: prev.external, expenses: prev.expenses, savings: prev.savings, transfers: prev.transfers, balance: prev.balance } : null,
   });
   } catch (e) {
     console.error('[stats GET]', e);

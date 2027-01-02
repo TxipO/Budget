@@ -26,7 +26,7 @@ const vars = (o: Record<string, string | number>) => o as CSSProperties;
 // Direction shown next to a row's amount; the CSV export uses the same sign.
 function amountSign(tx: Tx): 1 | -1 {
   const isSavingsDeposit = tx.category.type === 'savings' && !tx.savingsWithdrawal;
-  return tx.category.type === 'income' || isSavingsDeposit ? 1 : -1;
+  return tx.category.type === 'income' || tx.category.type === 'external' || isSavingsDeposit ? 1 : -1;
 }
 
 export default function TransactionsPage() {
@@ -237,9 +237,10 @@ export default function TransactionsPage() {
       if (tx.category.type === 'income')   acc.income   += tx.amount;
       if (tx.category.type === 'expense')  acc.expenses += tx.amount;
       if (tx.category.type === 'savings')  acc.savings  += savingsAmount(tx);
+      if (tx.category.type === 'external') acc.external += tx.amount;
       return acc;
     },
-    { income: 0, expenses: 0, savings: 0 }
+    { income: 0, expenses: 0, savings: 0, external: 0 }
   );
 
   // Deliberately from `txs` (not `filtered`, which excludes every 'transfer'
@@ -326,7 +327,7 @@ export default function TransactionsPage() {
           </button>
         </div>
         <div className="d-pills">
-          {[['', 'Всі'], ['income', 'Дохід'], ['expense', 'Витрати'], ['savings', 'Збереження']].map(([val, label]) => (
+          {[['', 'Всі'], ['income', 'Дохід'], ['expense', 'Витрати'], ['savings', 'Збереження'], ['external', 'Не дохід']].map(([val, label]) => (
             <button key={val} onClick={() => setTypeFilter(val)} aria-pressed={typeFilter === val}>{label}</button>
           ))}
         </div>
@@ -363,6 +364,10 @@ export default function TransactionsPage() {
           </section>
         ))}
       </div>
+
+      {!loading && totals.external !== 0 && (
+        <p className="d-note">Поза доходом: +{formatMoney(totals.external)} · не дохід</p>
+      )}
 
       {/* Transactions, grouped by day */}
       <section className="d-card d-tx">
@@ -430,7 +435,7 @@ export default function TransactionsPage() {
                           {meta}
                         </small>
                       </span>
-                      <span className={`d-amt ${type === 'income' ? 'inc' : type === 'expense' ? 'exp' : 'sav'}`} style={{ fontVariantNumeric: 'tabular-nums' }}>
+                      <span className={`d-amt ${type === 'income' ? 'inc' : type === 'expense' ? 'exp' : type === 'external' ? '' : 'sav'}`} style={{ fontVariantNumeric: 'tabular-nums' }}>
                         {amountStr}
                       </span>
                       <Pencil size={15} className="d-tx-pen" aria-hidden="true" />

@@ -19,11 +19,12 @@ const ExpenseDonut = dynamic(() => import('@/components/charts/ExpenseDonut'), {
 const BalanceTrend = dynamic(() => import('@/components/charts/BalanceTrend'), { ssr: false });
 
 interface Stats {
-  income: number; expenses: number; savings: number; transfers: number;
+  income: number; external: number; expenses: number; savings: number; transfers: number;
   balance: number; cumBalance: number;
+  externalByCategory: { name: string; amount: number }[];
   pools?: { categoryId: number; name: string; balance: number }[];
   byCategory: { categoryId: number; name: string; amount: number; color: string; icon: string; planned: number }[];
-  byUser: { name: string; income: number; expenses: number; savings: number; net: number }[];
+  byUser: { name: string; income: number; external: number; expenses: number; savings: number; net: number }[];
   trend: { month: string; income: number; expenses: number; savings: number; balance: number }[];
   recent: {
     id: number; date: string; amount: number; details: string; source: string;
@@ -33,7 +34,7 @@ interface Stats {
     user: { id: number; name: string } | null;
   }[];
   lastByUser: { userId: number; name: string; date: string | null }[];
-  prev: { income: number; expenses: number; savings: number; transfers: number; balance: number } | null;
+  prev: { income: number; external: number; expenses: number; savings: number; transfers: number; balance: number } | null;
 }
 type Tx = Stats['recent'][0];
 
@@ -166,7 +167,7 @@ function RecentList({ rows, onEdit }: { rows: Tx[]; onEdit: (tx: Tx) => void }) 
             return (
               <li key={tx.id} className={`d-tx-row${isExtra ? ' extra' : ''}`} style={vars({ '--k': i - TX_PREVIEW })} inert={isExtra && !open}>
                 {/* The whole row is the edit control (button semantics): on phones a separate 40px pencil ate the width. */}
-                <button type="button" className="d-tx-hit" onClick={() => onEdit(tx)} aria-label={`Редагувати: ${label}, ${type === 'income' ? 'надходження' : type === 'expense' ? 'витрата' : 'збереження'} ${formatMoney(tx.amount)}`}>
+                <button type="button" className="d-tx-hit" onClick={() => onEdit(tx)} aria-label={`Редагувати: ${label}, ${type === 'income' ? 'надходження' : type === 'expense' ? 'витрата' : type === 'external' ? 'поза доходом, надходження' : 'збереження'} ${formatMoney(tx.amount)}`}>
                   <span className="d-chip d-cat-chip" style={vars({ '--cc': displayColor(tx.category.color, tx.category.id, tx.category.name) })}>
                     <CategoryIcon name={tx.category.icon} color="currentColor" size={20} />
                   </span>
@@ -181,8 +182,8 @@ function RecentList({ rows, onEdit }: { rows: Tx[]; onEdit: (tx: Tx) => void }) 
                       wallet's: a deposit is positive, a withdrawal negative —
                       the same convention as the "Збереження" tile it rolls up
                       into (found live 2026-08-29: these once disagreed). */}
-                  <span className={`d-amt ${type === 'income' ? 'inc' : type === 'expense' ? 'exp' : 'sav'}`}>
-                    {type === 'income' || (type === 'savings' && !tx.savingsWithdrawal) ? '+' : '−'}{formatMoney(tx.amount)}
+                  <span className={`d-amt ${type === 'income' ? 'inc' : type === 'expense' ? 'exp' : type === 'external' ? '' : 'sav'}`}>
+                    {type === 'income' || type === 'external' || (type === 'savings' && !tx.savingsWithdrawal) ? '+' : '−'}{formatMoney(tx.amount)}
                   </span>
                   <Pencil size={15} className="d-tx-pen" aria-hidden="true" />
                 </button>
@@ -803,6 +804,9 @@ export default function Dashboard() {
                     {/* formatMoney() alone drops the sign (Math.abs inside) — a
                         net-negative period must read "−", so the signed variant. */}
                     <div className="d-big"><CountUp value={stats.balance + pendingNet} signed={stats.balance + pendingNet < 0} /></div>
+                    {stats.externalByCategory.map(c => (
+                      <p key={c.name} className="d-note">{c.name} +{formatMoney(c.amount)} · не дохід</p>
+                    ))}
                     {/* Cumulative (all-time) balance + transfers: readable second
                         numbers, not footnotes. "З початку" hides with the
                         "Накопичений залишок" dashboard preference; Перекази moves
@@ -1010,6 +1014,7 @@ export default function Dashboard() {
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
                           {[
                             { label: 'Дохід',      val: u.income,   c: 'var(--c-pos-text)' },
+                            { label: 'Поза доходом', val: u.external, c: 'var(--c-text-sec)' },
                             { label: 'Витрати',    val: u.expenses, c: 'var(--c-neg-text)' },
                             { label: 'Збереження', val: u.savings,  c: 'var(--c-warn-text)' },
                           ].filter(r => r.val !== 0).map(r => (

@@ -6,7 +6,7 @@ import { useCurrency } from '@/lib/useCurrency';
 import { plural } from '@/lib/utils';
 
 interface InRow { id: number; date: string; sender: string; amount: number; original: number | null; currency: string | null }
-interface Proposal { id: string; inTotal: number; outTotal: number; origTotal: number | null; origCcy: string | null; day: string; ins: InRow[] }
+interface Proposal { id: string; kind?: 'topup'; partial?: boolean; inTotal: number; outTotal: number; origTotal: number | null; origCcy: string | null; day: string; ins: InRow[] }
 interface Expectation { id: string; amount: number; from: string; until: string; received: number }
 
 export const EXCHANGE_REFRESH = 'exchange-refresh'; // the page fires this after a sync: a new proposal may have appeared
@@ -18,6 +18,7 @@ const post = (body: object) => fetch('/api/exchange', { method: 'POST', headers:
 
 // Home-page block for money moved between the household's own accounts through many small P2P credits: the app
 // asks («Це переказ, а не дохід?») instead of deciding, and «Чекаю переказ» lets the household say it in advance.
+// kind 'topup' is the reverse: own Monobank debit → SpareBank credits, asked as «переказ, а не витрата».
 // Two instances on the home page: part 'ask' (the open questions, up by the stat tiles so they are not missed)
 // and part 'expect' (expectation lines + the quiet «Чекаю переказ» entry). Both re-read on EXCHANGE_REFRESH.
 export default function ExchangeCard({ onChanged, part }: { onChanged: () => void; part: 'ask' | 'expect' }) {
@@ -56,7 +57,7 @@ export default function ExchangeCard({ onChanged, part }: { onChanged: () => voi
   }
 
   const answer = (p: Proposal, yes: boolean) => act(p.id, { action: yes ? 'confirm' : 'reject', id: p.id }, () => {
-    if (!yes) { toast('Записано як дохід', 'info'); return; }
+    if (!yes) { toast(p.kind === 'topup' ? 'Записано як витрату' : 'Записано як дохід', 'info'); return; }
     toast('Записано як переказ', 'info', {
       label: 'Скасувати',
       onClick: () => act(p.id, { action: 'undo', id: p.id }, () => toast('Скасовано', 'info')),
@@ -70,18 +71,23 @@ export default function ExchangeCard({ onChanged, part }: { onChanged: () => voi
     <>
       {part === 'ask' && data.proposals.map(p => {
         const open = expanded === p.id;
+        const topUp = p.kind === 'topup';
+        const title = topUp ? 'Схоже на переказ собі' : 'Схоже на обмін';
         return (
-          <section key={p.id} className="d-card d-rise" aria-label="Схоже на обмін">
+          <section key={p.id} className="d-card d-rise" aria-label={title}>
             <div className="d-ch" style={{ marginBottom: 6 }}>
               <h2 style={{ display: 'flex', alignItems: 'center', gap: 10, whiteSpace: 'normal' }}>
-                <ArrowLeftRight size={18} color="var(--c-accent-hi)" aria-hidden="true" />Схоже на обмін
+                <ArrowLeftRight size={18} color="var(--c-accent-hi)" aria-hidden="true" />{title}
               </h2>
             </div>
             <p style={{ fontSize: 15, color: 'var(--c-text)', overflowWrap: 'anywhere' }}>
-              {formatMoney(p.outTotal)} → {p.origTotal != null ? orig(p.origTotal, p.origCcy) : formatMoney(p.inTotal)}
-              {' '}({p.ins.length} {plural(p.ins.length, 'надходження', 'надходження', 'надходжень')}, {dm(p.day)}). Це переказ, а не дохід?
+              {formatMoney(p.outTotal)}{topUp ? ' з Monobank' : ''} → {p.origTotal != null ? orig(p.origTotal, p.origCcy) : formatMoney(p.inTotal)}{topUp ? ' на SpareBank' : ''}
+              {' '}({p.ins.length} {plural(p.ins.length, 'надходження', 'надходження', 'надходжень')}, {dm(p.day)}). Це переказ, а не {topUp ? 'витрата' : 'дохід'}?
             </p>
-            <p className="d-note" style={{ marginTop: 4 }}>Якщо це ваші гроші, а не чийсь дохід, вони не підуть у «Дохід», а вільний залишок збережеться.</p>
+            <p className="d-note" style={{ marginTop: 4 }}>
+              {topUp ? 'Якщо це ваші гроші, вони не підуть у витрати.' : 'Якщо це ваші гроші, а не чийсь дохід, вони не підуть у «Дохід», а вільний залишок збережеться.'}
+              {p.partial && ' Решта, ймовірно, ще на вашому валютному рахунку Monobank.'}
+            </p>
             <button
               type="button" className="d-more" aria-expanded={open} aria-controls={`ex-ins-${p.id}`}
               onClick={() => setExpanded(open ? null : p.id)} style={{ minHeight: 44, margin: '12px 0 0' }}
@@ -101,8 +107,8 @@ export default function ExchangeCard({ onChanged, part }: { onChanged: () => voi
               </ul>
             )}
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 16 }}>
-              <button type="button" className="d-btn pr" disabled={busy !== null} onClick={() => answer(p, true)} aria-label="Так, це переказ, а не дохід">Так, переказ</button>
-              <button type="button" className="d-btn" disabled={busy !== null} onClick={() => answer(p, false)} aria-label="Ні, це дохід">Ні, дохід</button>
+              <button type="button" className="d-btn pr" disabled={busy !== null} onClick={() => answer(p, true)} aria-label={`Так, це переказ, а не ${topUp ? 'витрата' : 'дохід'}`}>Так, переказ</button>
+              <button type="button" className="d-btn" disabled={busy !== null} onClick={() => answer(p, false)} aria-label={topUp ? 'Ні, це витрата' : 'Ні, це дохід'}>{topUp ? 'Ні, витрата' : 'Ні, дохід'}</button>
             </div>
           </section>
         );

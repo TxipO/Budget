@@ -1,8 +1,8 @@
 import { prisma } from '@/lib/prisma';
 import { notifyHousehold } from '@/lib/telegramBot';
-import { getCachedExchangeRate } from '@/lib/monobank';
+import { getCachedExchangeRate, ISO_4217, type MonoClientInfo } from '@/lib/monobank';
 import { formatMoney, getCurrencyInfo } from '@/lib/currencies';
-import { isBudgetRelevant, savingsAmount } from '@/lib/budgetRules';
+import { isBudgetRelevant, freeBalanceDelta } from '@/lib/budgetRules';
 
 // Catches what no single matcher can: money that really sits on the accounts versus what the app thinks is free
 // (missed or double-counted rows, a transfer booked as income — the 2026-12-11 exchange was found by hand).
@@ -33,21 +33,31 @@ async function realBalance(hid: number, ccy: string): Promise<number | null> {
   const users = await prisma.user.findMany({
     where: { householdId: hid },
     select: {
-      monoTokenEnc: true, monoAccountId: true, monoBalanceAmount: true, monoBalanceCurrency: true, monoBalanceFetchedAt: true,
+      id: true, monoTokenEnc: true, monoAccountId: true, monoBalanceAmount: true, monoBalanceCurrency: true, monoBalanceFetchedAt: true,
       // savings pools are not free money (cumBalance subtracts them), so only accounts without a pool category
       sparebankAccounts: { where: { syncEnabled: true, categoryId: null }, select: { balanceAmount: true, balanceCurrency: true, balanceFetchedAt: true } },
     },
   });
-  const items: { amount: number | null; currency: string; at: Date | null }[] = [];
+  const items: { amount: number | null; numeric: number; at: Date | null }[] = []; // numeric ISO 4217
   for (const u of users) {
-    if (u.monoTokenEnc && u.monoAccountId) items.push({ amount: u.monoBalanceAmount, currency: u.monoBalanceCurrency ?? 'UAH', at: u.monoBalanceFetchedAt });
-    for (const a of u.sparebankAccounts) items.push({ amount: a.balanceAmount, currency: a.balanceCurrency ?? 'NOK', at: a.balanceFetchedAt });
+    if (u.monoTokenEnc && u.monoAccountId) {
+      items.push({ amount: u.monoBalanceAmount, numeric: getCurrencyInfo(u.monoBalanceCurrency ?? 'UAH').numeric, at: u.monoBalanceFetchedAt });
+      // Currency accounts are own money too (a top-up leaves them); the cache is what client-info last listed.
+      const row = await prisma.appSetting.findUnique({ where: { key: `monoClientInfo:${u.id}` } });
+      const cache = row ? JSON.parse(row.value) as { at: number; info: MonoClientInfo } : null;
+      if (!cache || Date.now() - cache.at > STALE_MS) return null;
+      for (const a of cache.info.accounts) {
+        if (a.id !== u.monoAccountId && a.currencyCode !== ISO_4217.UAH && a.type !== 'fop') items.push({ amount: a.balance / 100, numeric: a.currencyCode, at: new Date(cache.at) });
+      }
+    }
+    for (const a of u.sparebankAccounts) items.push({ amount: a.balanceAmount, numeric: getCurrencyInfo(a.balanceCurrency ?? 'NOK').numeric, at: a.balanceFetchedAt });
   }
   if (items.length === 0) return null;
   let total = 0;
   for (const i of items) {
     if (i.amount == null || !i.at || Date.now() - i.at.getTime() > STALE_MS) return null;
-    const rate = i.currency === ccy ? 1 : await getCachedExchangeRate(getCurrencyInfo(i.currency).numeric, getCurrencyInfo(ccy).numeric);
+    const target = getCurrencyInfo(ccy).numeric;
+    const rate = i.numeric === target ? 1 : await getCachedExchangeRate(i.numeric, target);
     if (rate === null) return null;
     total += i.amount * rate;
   }
@@ -61,12 +71,7 @@ async function bookedBalance(hid: number): Promise<number> {
     where: { householdId: hid },
     select: { amount: true, isTransfer: true, poolCorrection: true, savingsWithdrawal: true, category: { select: { type: true } } },
   });
-  let booked = txs.filter(isBudgetRelevant).reduce((s, t) => {
-    if (t.category.type === 'income') return s + t.amount;
-    if (t.category.type === 'expense') return s - t.amount;
-    if (t.category.type === 'savings') return s - savingsAmount(t);
-    return s;
-  }, 0);
+  let booked = txs.filter(isBudgetRelevant).reduce((s, t) => s + freeBalanceDelta(t), 0);
   const users = await prisma.user.findMany({ where: { householdId: hid }, select: { id: true } });
   for (const bank of ['mono', 'sb'] as const) {
     const rows = await prisma.appSetting.findMany({ where: { key: { in: users.map(u => `${bank}Pending:${u.id}`) } } });

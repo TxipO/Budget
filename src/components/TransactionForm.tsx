@@ -88,6 +88,10 @@ export default function TransactionForm({ onClose, onSaved, initial, editId, sou
   // An archived category is listed only as the edited row's own current one, never for new picks.
   const filteredCats = cats.filter(c => c.type === form.type && (c.isActive !== false || String(c.id) === initial?.categoryId));
 
+  // «Поза доходом» is offered only to households that use it.
+  const hasExternal = initial?.type === 'external' || cats.some(c => c.type === 'external' && c.isActive !== false);
+  const types = ['income', 'expense', 'savings', ...(hasExternal ? ['external'] : [])];
+
   const currentInputAmount = parseFloat(form.amount) || 0;
   const totalAmount = amountParts.reduce((a, b) => a + b, 0) + currentInputAmount;
 
@@ -264,7 +268,7 @@ export default function TransactionForm({ onClose, onSaved, initial, editId, sou
               Тип
             </label>
             <div style={{ display: 'flex', gap: 8 }}>
-              {(['income', 'expense', 'savings'] as const).map(t => (
+              {types.map(t => (
                 <button
                   key={t} type="button" aria-pressed={form.type === t}
                   onClick={() => { setScopeChoice(null); setForm(f => ({ ...f, type: t, categoryId: '' })); }}
@@ -274,11 +278,13 @@ export default function TransactionForm({ onClose, onSaved, initial, editId, sou
                     background: form.type === t
                       ? t === 'income'  ? 'rgba(34,197,94,0.2)'
                       : t === 'expense' ? 'rgba(239,68,68,0.2)'
+                      : t === 'external' ? 'var(--c-border-hi)'
                       : 'rgba(245,158,11,0.2)'
                       : 'var(--c-hover)',
                     color: form.type === t
                       ? t === 'income'  ? 'var(--c-pos-text)'
                       : t === 'expense' ? 'var(--c-neg-text)'
+                      : t === 'external' ? 'var(--c-text)'
                       : 'var(--c-warn-text)'
                       : 'var(--c-text-muted)',
                     transition: 'all 0.15s',

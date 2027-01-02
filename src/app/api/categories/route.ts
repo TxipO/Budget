@@ -28,7 +28,7 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const name = typeof body.name === 'string' ? body.name.trim() : '';
     if (!name)                    return badRequest('Назва категорії обов\'язкова');
-    if (!isValidType(body.type))  return badRequest('Тип має бути income, expense або savings');
+    if (!isValidType(body.type))  return badRequest('Тип має бути income, expense, savings або external');
 
     // A soft-deleted category (isActive=false) still owns the unique
     // (household, name, type) slot, so re-adding the same name would hit
